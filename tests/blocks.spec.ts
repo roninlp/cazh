@@ -4,7 +4,6 @@ import {
   anchorPointFor,
   expectHud,
   formatNumber,
-  playMoveWithClick,
   playMoveWithDrag,
   trackPageErrors,
   waitForBlocksReady,
@@ -18,8 +17,81 @@ async function openSeed(page: import('@playwright/test').Page, seed: number): Pr
   return oracle;
 }
 
+function expectedPreview(
+  oracle: BlocksOracle,
+  move: OracleMove,
+): { units: number; rowsMask: number; colsMask: number; boxesMask: number } {
+  const empty = { units: 0, rowsMask: 0, colsMask: 0, boxesMask: 0 };
+  const piece = oracle.rack()[move.slot];
+  if (!piece) return empty;
+  const board = oracle.board();
+  for (const [dx, dy] of piece.cells) {
+    const row = move.row + dy;
+    const col = move.col + dx;
+    if (row < 0 || row >= 9 || col < 0 || col >= 9 || board[row * 9 + col] !== 0) return empty;
+    board[row * 9 + col] = 1;
+  }
+  let units = 0;
+  let rowsMask = 0;
+  let colsMask = 0;
+  let boxesMask = 0;
+  for (let r = 0; r < 9; r += 1) {
+    if (board.slice(r * 9, r * 9 + 9).every(Boolean)) {
+      rowsMask |= 1 << r;
+      units += 1;
+    }
+  }
+  for (let c = 0; c < 9; c += 1) {
+    let full = true;
+    for (let r = 0; r < 9; r += 1) {
+      if (!board[r * 9 + c]) {
+        full = false;
+        break;
+      }
+    }
+    if (full) {
+      colsMask |= 1 << c;
+      units += 1;
+    }
+  }
+  for (let br = 0; br < 3; br += 1) {
+    for (let bc = 0; bc < 3; bc += 1) {
+      let full = true;
+      for (let dr = 0; dr < 3 && full; dr += 1) {
+        for (let dc = 0; dc < 3; dc += 1) {
+          if (!board[(br * 3 + dr) * 9 + bc * 3 + dc]) {
+            full = false;
+            break;
+          }
+        }
+      }
+      if (full) {
+        boxesMask |= 1 << (br * 3 + bc);
+        units += 1;
+      }
+    }
+  }
+  return { units, rowsMask, colsMask, boxesMask };
+}
+
 async function playMove(page: import('@playwright/test').Page, oracle: BlocksOracle, move: OracleMove): Promise<OracleOutcome> {
-  await playMoveWithClick(page, move);
+  const expected = expectedPreview(oracle, move);
+  await page.locator('.tray-slot').nth(move.slot).click();
+  const point = await anchorPointFor(page, move);
+  await page.mouse.move(point.x, point.y);
+  await page.waitForTimeout(80);
+
+  const stage = page.locator('.board-stage');
+  if (expected.units > 0) {
+    await expect(stage).toHaveAttribute('data-match-preview', String(expected.units));
+    await expect(stage).toHaveAttribute('data-match-rows', String(expected.rowsMask));
+    await expect(stage).toHaveAttribute('data-match-cols', String(expected.colsMask));
+    await expect(stage).toHaveAttribute('data-match-boxes', String(expected.boxesMask));
+  } else {
+    expect(await stage.getAttribute('data-match-preview')).toBeNull();
+  }
+
+  await page.mouse.click(point.x, point.y);
   const outcome = oracle.play(move);
   expect(outcome.ok, `oracle expected (${move.slot}, ${move.row}, ${move.col}) to be legal`).toBe(true);
   return outcome;

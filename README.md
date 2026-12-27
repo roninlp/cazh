@@ -24,6 +24,7 @@ Built with **Blood → WebAssembly** for game rules and physics, **Three.js** fo
   - 9×9 board arranged as nine 3×3 boxes, grouped by alternating dark pad grays (a subtle checkerboard) instead of divider borders.
   - Three pieces per hand, drawn from a weighted pool of **38 shapes**: 34 classic polyominoes (most within 3×3) plus **horizontal and vertical 4-cell and 5-cell straight bars**. Shapes live in a 5×5 bit-mask grid. Pieces are placed on empty cells (no rotation, Blockudoku-style).
   - The placement preview clamps to the nearest in-bounds anchor when hovering near an edge, so the piece stays visible at the closest legal spot (valid or blocked) instead of disappearing.
+  - While a piece is hovered or moved with the keyboard, any rows, columns, or 3×3 boxes it would complete are highlighted in place — one unit or several combo matches at once.
   - Completing any full 9-cell **row**, 9-cell **column**, or 3×3 **box** clears it. Rows, columns and boxes can overlap in one move; overlapping cells are only counted once.
   - **Combo**: two or more units completed in the same placement.
   - **Streak**: clears on back-to-back placements. A non-clearing placement resets the streak.
@@ -33,6 +34,7 @@ Built with **Blood → WebAssembly** for game rules and physics, **Three.js** fo
 - **Fruit Merge** — the second complete game:
   - A 2D vertical jar (400×560) rendered in Canvas 2D with glossy, shaded, face-having fruit and soft depth shadows — 2D gameplay with a 3D feel.
   - Drop one of the three smallest fruits (Cherry, Strawberry, Grape) from the top; identical fruits merge into the next bigger fruit when they touch. The ladder runs Cherry → Strawberry → Grape → Orange → Apple → Pear → Peach → Watermelon.
+  - Fruit rolls with real rotational dynamics: mass and moment of inertia scale with size, contact friction turns sliding into spinning, heavier fruit shoves lighter fruit aside, and faces/patterns rotate as fruit rolls.
   - Bigger merges pay more (10, 20, 40, 80, 160, 320, 640) and two Watermelons pop for +1,000. Resting fruit above the limit line for 2.5 seconds ends the round.
   - Aim with mouse/touch or ←/→, drop with click/tap/Space/Enter; short drop cooldown buffers one queued tap; procedural sound, saved best score, help and restart dialogs.
 - **Two Blood WASM engines** — `engine/blocks/` (rules, scoring, rack, clearing) and `engine/fruit-merge/` (fixed-step 2D circle physics, merging, overflow, scoring). The frontends never reimplement rules; each engine is fully tested natively and compiled to `public/engines/*.wasm`.
@@ -114,7 +116,7 @@ The jar is 400×560 units with walls at both sides, a floor, and an overflow lin
 - When two fruits of the same tier touch, they merge into the next tier up at their midpoint, with a small upward pop. Bigger fruits are heavier and wider.
 - Merging into tier 1..7 awards `10, 20, 40, 80, 160, 320, 640` points respectively. Two Watermelons (tier 7) touching pop away for `+1,000` instead of merging further.
 - A fruit older than 0.75 s whose top is above the overflow line starts the danger timer; if any fruit remains there for 2.5 s, the round ends. Clearing the line resets the timer.
-- Physics runs at a fixed 120 Hz step in WASM (gravity 1800, iterative circle collision resolution, restitution, damping and floor friction), so the same seed + drops replay identically.
+- Physics runs at a fixed 120 Hz step in WASM: gravity 1800, mass ∝ r², disk rotational inertia, Coulomb contact friction with rolling across floor/walls/fruit, damped low restitution, rolling resistance and grounded sleep. The same seed + drops replay identically.
 - ABI: state size, reset, step, drop, canDrop, fruit getters, totals, danger, tier radii/count and a batch-swapped event queue for merge popups/audio. See `engine/fruit-merge/fruit_merge.blood` and `docs/architecture.md`.
 
 ---
@@ -157,7 +159,7 @@ Fruit Merge follows the same pattern in 2D:
                     public/engines/fruit-merge.wasm (fixed-step 120 Hz physics)
 ```
 
-- **One state pointer, no global mutable state.** Each host allocates its engine state once in WASM memory (`blood_alloc(state_size, 8)`) and passes the pointer to every export. Blocks state is 276 bytes, Fruit Merge state 7,188 bytes. Engines are deterministic for a seed; `engine.ts` files only marshal numbers, and test oracles (`tests/helpers/blocks-oracle.ts`, `fruit-oracle.ts`) load the same WASM directly in Node to verify browser behavior.
+- **One state pointer, no global mutable state.** Each host allocates its engine state once in WASM memory (`blood_alloc(state_size, 8)`) and passes the pointer to every export. Blocks state is 276 bytes, Fruit Merge state 7,956 bytes. Engines are deterministic for a seed; `engine.ts` files only marshal numbers, and test oracles (`tests/helpers/blocks-oracle.ts`, `fruit-oracle.ts`) load the same WASM directly in Node to verify browser behavior.
 - **Rendering is separate from rules.** `BoardRenderer` owns the Three.js scene and exposes `setBoard`, `setGhost`, `spawnClear`, `pickAnchor`, and `clearEffects`. React drives it from engine snapshots. Tiles and shards are `InstancedMesh`es; clear effects use analytic ballistic motion (no physics engine) plus temporary plane beams and a decaying camera shake.
 - **The shelf is a convention, not a list.** `registry.ts` uses `import.meta.glob('../games/*/index.ts', { eager: true })` for lightweight manifests and shelf art, sorts by `order`, and treats the first live game as the featured hero. Extra live games (Fruit Merge is `order: 2`) render automatically under “More on the shelf”. Heavy game screens use `loadComponent` dynamic imports, so Blocks/Three.js and Fruit Merge load on demand as separate chunks.
 - **Local-first platform.** No backend, accounts, or tracking. Best scores live in `localStorage` under each game's `bestKey`; sound preference is shared at `cazh:sound`.
@@ -207,8 +209,8 @@ cazh/
 ## Testing
 
 ```sh
-bun run engine:test    # 49 Blood tests: Blocks 21 + Fruit Merge 28 (rules, scoring, physics, fuzz)
-bun run test           # 34 Vitest tests: helpers, WASM ABIs, asset contracts, covers, scaffolder
+bun run engine:test    # 51 Blood tests: Blocks 21 + Fruit Merge 30 (rules, scoring, physics, fuzz)
+bun run test           # 40 Vitest tests: helpers, WASM ABIs, asset contracts, covers, scaffolder
 bun run test:e2e       # 21 Playwright tests in headless Chromium
 bun run typecheck
 bun run build

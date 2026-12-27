@@ -28,8 +28,10 @@ import {
   BOARD_SIZE,
   canPlaceOnBoard,
   pieceCellIndexes,
+  previewMatches,
   seedFromLocation,
   type GameSnapshot,
+  type MatchPreview,
   type PlaceOutcome,
   type RackPiece,
 } from './engine';
@@ -52,6 +54,14 @@ interface HoverState {
   col: number;
   valid: boolean;
   slot: number;
+  matchKey: string;
+  matchUnits: number;
+}
+
+function placementStatus(valid: boolean, matchUnits: number): string {
+  if (!valid) return 'That spot is blocked.';
+  if (matchUnits <= 0) return 'Ready to place.';
+  return `Ready to place — clears ${matchUnits} ${matchUnits === 1 ? 'match' : 'matches'}.`;
 }
 
 interface DragState {
@@ -275,10 +285,29 @@ export function BlocksGame({ onExit }: GameProps) {
     setActiveSlot(slot);
   }, []);
 
+  const publishMatchPreview = useCallback((preview: MatchPreview | null, colorId = 1) => {
+    const active = preview && preview.units > 0 ? preview : null;
+    rendererRef.current?.setMatchPreview(active, colorId);
+    const stage = stageRef.current;
+    if (!stage) return;
+    if (active) {
+      stage.dataset.matchPreview = String(active.units);
+      stage.dataset.matchRows = String(active.rowsMask);
+      stage.dataset.matchCols = String(active.colsMask);
+      stage.dataset.matchBoxes = String(active.boxesMask);
+    } else {
+      delete stage.dataset.matchPreview;
+      delete stage.dataset.matchRows;
+      delete stage.dataset.matchCols;
+      delete stage.dataset.matchBoxes;
+    }
+  }, []);
+
   const clearHover = useCallback(() => {
     hoverRef.current = null;
     rendererRef.current?.setGhost(null);
-  }, []);
+    publishMatchPreview(null);
+  }, [publishMatchPreview]);
 
   // Boot the Blood engine and the Three/Baku scene together, once.
   useEffect(() => {
@@ -382,6 +411,7 @@ export function BlocksGame({ onExit }: GameProps) {
     if (!renderer || !stage || slot === null || !piece || !current || current.gameOver) {
       hoverRef.current = null;
       renderer?.setGhost(null);
+      publishMatchPreview(null);
       return;
     }
 
@@ -391,6 +421,7 @@ export function BlocksGame({ onExit }: GameProps) {
     if (!inside) {
       hoverRef.current = null;
       renderer.setGhost(null);
+      publishMatchPreview(null);
       return;
     }
 
@@ -398,6 +429,7 @@ export function BlocksGame({ onExit }: GameProps) {
     if (!anchor) {
       hoverRef.current = null;
       renderer.setGhost(null);
+      publishMatchPreview(null);
       return;
     }
 
@@ -408,13 +440,20 @@ export function BlocksGame({ onExit }: GameProps) {
     const col = Math.min(BOARD_SIZE - piece.width, Math.max(0, anchor.col));
 
     const valid = canPlaceOnBoard(piece, row, col, boardRef.current);
+    const preview = valid ? previewMatches(piece, row, col, boardRef.current) : null;
+    const matchUnits = preview?.units ?? 0;
+    const matchKey =
+      preview && preview.units > 0
+        ? `${preview.rowsMask}:${preview.colsMask}:${preview.boxesMask}`
+        : '';
     const previous = hoverRef.current;
     if (
       !previous ||
       previous.row !== row ||
       previous.col !== col ||
       previous.valid !== valid ||
-      previous.slot !== slot
+      previous.slot !== slot ||
+      previous.matchKey !== matchKey
     ) {
       renderer.setGhost({
         cells: piece.cells,
@@ -423,10 +462,11 @@ export function BlocksGame({ onExit }: GameProps) {
         color: piece.color,
         valid,
       });
+      publishMatchPreview(preview, piece.color);
     }
-    hoverRef.current = { row, col, valid, slot };
+    hoverRef.current = { row, col, valid, slot, matchKey, matchUnits };
     kbdAnchorRef.current = { row, col };
-  }, []);
+  }, [publishMatchPreview]);
 
   /** Render the keyboard/ghost preview at an anchor and return whether it fits. */
   const showGhostAt = useCallback((slot: number, row: number, col: number): boolean => {
@@ -434,13 +474,20 @@ export function BlocksGame({ onExit }: GameProps) {
     const piece = rackRef.current[slot];
     if (!renderer || !piece) return false;
     const valid = canPlaceOnBoard(piece, row, col, boardRef.current);
+    const preview = valid ? previewMatches(piece, row, col, boardRef.current) : null;
+    const matchUnits = preview?.units ?? 0;
+    const matchKey =
+      preview && preview.units > 0
+        ? `${preview.rowsMask}:${preview.colsMask}:${preview.boxesMask}`
+        : '';
     const previous = hoverRef.current;
     if (
       !previous ||
       previous.row !== row ||
       previous.col !== col ||
       previous.valid !== valid ||
-      previous.slot !== slot
+      previous.slot !== slot ||
+      previous.matchKey !== matchKey
     ) {
       renderer.setGhost({
         cells: piece.cells,
@@ -449,10 +496,11 @@ export function BlocksGame({ onExit }: GameProps) {
         color: piece.color,
         valid,
       });
+      publishMatchPreview(preview, piece.color);
     }
-    hoverRef.current = { row, col, valid, slot };
+    hoverRef.current = { row, col, valid, slot, matchKey, matchUnits };
     return valid;
-  }, []);
+  }, [publishMatchPreview]);
 
   /**
    * Keyboard placement cursor: starts centred on the board and remembers the last position
@@ -600,6 +648,7 @@ export function BlocksGame({ onExit }: GameProps) {
     hoverRef.current = null;
     renderer.clearEffects();
     renderer.setGhost(null);
+    publishMatchPreview(null);
     renderer.setBoard(fresh.board, { immediate: true });
 
     setSnap(fresh);
@@ -608,7 +657,7 @@ export function BlocksGame({ onExit }: GameProps) {
     setFlash(null);
     setRackKey((key) => key + 1);
     setAnnouncement('New game. Drag or tap a piece to place it.');
-  }, [syncActive]);
+  }, [publishMatchPreview, syncActive]);
 
   const requestRestart = useCallback(() => {
     const current = snapRef.current;
@@ -771,7 +820,7 @@ export function BlocksGame({ onExit }: GameProps) {
     kbdAnchorRef.current = { row, col };
     const valid = showGhostAt(slot, row, col);
     setAnnouncement(
-      `Row ${row + 1}, column ${col + 1}. ${valid ? 'Ready to place.' : 'That spot is blocked.'}`,
+      `Row ${row + 1}, column ${col + 1}. ${placementStatus(valid, hoverRef.current?.matchUnits ?? 0)}`,
     );
   };
 
@@ -792,7 +841,7 @@ export function BlocksGame({ onExit }: GameProps) {
       if (cursor) {
         setAnnouncement(
           `Piece ${slot + 1} selected at row ${cursor.row + 1}, column ${cursor.col + 1}. ` +
-            `${cursor.valid ? 'Ready to place.' : 'That spot is blocked.'} Use the arrow keys to move, Enter to place, Escape to cancel.`,
+            `${placementStatus(cursor.valid, hoverRef.current?.matchUnits ?? 0)} Use the arrow keys to move, Enter to place, Escape to cancel.`,
         );
       }
     }
@@ -818,7 +867,7 @@ export function BlocksGame({ onExit }: GameProps) {
       if (cursor) {
         setAnnouncement(
           `Piece ${slot + 1} selected at row ${cursor.row + 1}, column ${cursor.col + 1}. ` +
-            `${cursor.valid ? 'Ready to place.' : 'That spot is blocked.'} Use the arrow keys to move, Enter to place, Escape to cancel.`,
+            `${placementStatus(cursor.valid, hoverRef.current?.matchUnits ?? 0)} Use the arrow keys to move, Enter to place, Escape to cancel.`,
         );
       }
     };

@@ -97,10 +97,11 @@ describe('Fruit Merge WASM engine (public/engines/fruit-merge.wasm)', () => {
     const oracle = await FruitOracle.load();
     oracle.reset(3);
     // Scatter drops across the width at a steady rhythm; eventually the pile (even with merges)
-    // rests above the line long enough to overflow. Seed 3 overflows around ~290 drops.
+    // rests above the line long enough to overflow. Rolling fruit finds more merges, so seed 3
+    // takes around 900 drops before the jar fills.
     const dropXs = [15, 385, 60, 340, 110, 290, 35, 365, 160, 240, 85, 315];
     let drops = 0;
-    for (let i = 0; i < 330 && !oracle.snapshot().gameOver; i += 1) {
+    for (let i = 0; i < 1100 && !oracle.snapshot().gameOver; i += 1) {
       let wait = 0;
       while (!oracle.canDrop() && wait < 400) {
         oracle.step();

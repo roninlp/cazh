@@ -5,6 +5,7 @@ import {
   canPlaceOnBoard,
   decodeMask,
   pieceCellIndexes,
+  previewMatches,
   seedFromLocation,
   type RackPiece,
 } from './engine';
@@ -139,6 +140,107 @@ describe('pieceCellIndexes', () => {
   it('maps a 5-long horizontal bar to five consecutive cells and a vertical bar to five rows', () => {
     expect(pieceCellIndexes(pieceFromMask(0, 31), 4, 4)).toEqual([40, 41, 42, 43, 44]);
     expect(pieceCellIndexes(pieceFromMask(0, 1082401), 4, 8)).toEqual([44, 53, 62, 71, 80]);
+  });
+});
+
+describe('previewMatches', () => {
+  const empty = Array.from({ length: BOARD_CELLS }, () => 0);
+  const dot = pieceFromMask(0, 1);
+
+  it('returns no matches for a quiet placement or an invalid one', () => {
+    expect(previewMatches(dot, 4, 4, empty)).toEqual({
+      rowsMask: 0,
+      colsMask: 0,
+      boxesMask: 0,
+      units: 0,
+      cells: [],
+    });
+
+    const board = empty.slice();
+    board[0] = 3;
+    expect(previewMatches(dot, 0, 0, board).units).toBe(0);
+  });
+
+  it('detects a completed row', () => {
+    const board = empty.slice();
+    for (let col = 0; col < 9; col += 1) board[4 * 9 + col] = col === 4 ? 0 : 2;
+    expect(previewMatches(dot, 4, 4, board)).toEqual({
+      rowsMask: 1 << 4,
+      colsMask: 0,
+      boxesMask: 0,
+      units: 1,
+      cells: [36, 37, 38, 39, 40, 41, 42, 43, 44],
+    });
+  });
+
+  it('detects a completed column', () => {
+    const board = empty.slice();
+    for (let row = 0; row < 9; row += 1) board[row * 9 + 8] = row === 2 ? 0 : 5;
+    const match = previewMatches(dot, 2, 8, board);
+    expect(match.rowsMask).toBe(0);
+    expect(match.colsMask).toBe(1 << 8);
+    expect(match.boxesMask).toBe(0);
+    expect(match.units).toBe(1);
+    expect(match.cells).toEqual([8, 17, 26, 35, 44, 53, 62, 71, 80]);
+  });
+
+  it('detects a completed 3x3 box', () => {
+    const board = empty.slice();
+    for (let row = 3; row <= 5; row += 1) {
+      for (let col = 3; col <= 5; col += 1) {
+        if (row === 4 && col === 4) continue;
+        board[row * 9 + col] = 6;
+      }
+    }
+    const match = previewMatches(dot, 4, 4, board);
+    expect(match.rowsMask).toBe(0);
+    expect(match.colsMask).toBe(0);
+    expect(match.boxesMask).toBe(1 << 4);
+    expect(match.units).toBe(1);
+    expect(match.cells).toEqual([30, 31, 32, 39, 40, 41, 48, 49, 50]);
+  });
+
+  it('detects every completed unit in a combo', () => {
+    const rowCol = empty.slice();
+    for (let i = 0; i < 9; i += 1) {
+      if (i !== 4) {
+        rowCol[4 * 9 + i] = 1;
+        rowCol[i * 9 + 4] = 1;
+      }
+    }
+    const cross = previewMatches(dot, 4, 4, rowCol);
+    expect(cross.rowsMask).toBe(1 << 4);
+    expect(cross.colsMask).toBe(1 << 4);
+    expect(cross.boxesMask).toBe(0);
+    expect(cross.units).toBe(2);
+    expect(cross.cells).toHaveLength(17);
+
+    const triple = rowCol.slice();
+    for (let row = 3; row <= 5; row += 1) {
+      for (let col = 3; col <= 5; col += 1) {
+        if (row !== 4 || col !== 4) triple[row * 9 + col] = 1;
+      }
+    }
+    const all = previewMatches(dot, 4, 4, triple);
+    expect(all.rowsMask).toBe(1 << 4);
+    expect(all.colsMask).toBe(1 << 4);
+    expect(all.boxesMask).toBe(1 << 4);
+    expect(all.units).toBe(3);
+    expect(all.cells).toHaveLength(21);
+  });
+
+  it('highlights two rows completed by one vertical piece', () => {
+    const board = empty.slice();
+    for (const row of [0, 1]) {
+      for (let col = 0; col < 9; col += 1) {
+        board[row * 9 + col] = col === 4 ? 0 : 3;
+      }
+    }
+    const verticalDomino = pieceFromMask(0, 33);
+    const match = previewMatches(verticalDomino, 0, 4, board);
+    expect(match.rowsMask).toBe((1 << 0) | (1 << 1));
+    expect(match.units).toBe(2);
+    expect(match.cells).toHaveLength(18);
   });
 });
 

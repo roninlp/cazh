@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { BLOCK_COLORS } from './palette';
-import type { PieceCell } from './engine';
+import type { MatchPreview, PieceCell } from './engine';
 
 /** World-space cell pitch. Keep in sync with the Baku board asset. */
 export const CELL_PITCH = 0.66;
@@ -127,6 +127,16 @@ export class BoardRenderer {
   private readonly beamRoot: THREE.Group;
   private readonly beams: Beam[] = [];
 
+  private readonly previewRoot = new THREE.Group();
+  private readonly previewMaterial: THREE.MeshBasicMaterial;
+  private readonly previewRows: THREE.Mesh[] = [];
+  private readonly previewCols: THREE.Mesh[] = [];
+  private readonly previewBoxes: THREE.Mesh[] = [];
+  private readonly previewGeometries: THREE.BufferGeometry[] = [];
+  private previewMasks: { rowsMask: number; colsMask: number; boxesMask: number } | null = null;
+  private previewColorId = 1;
+  private readonly matchCells = new Uint8Array(81);
+
   private readonly cells = new Uint8Array(81);
   private readonly spawnAt = new Float32Array(81).fill(-1000);
   private tileDirty = true;
@@ -194,6 +204,16 @@ export class BoardRenderer {
       opacity: 0.56,
       depthWrite: false,
       envMapIntensity: 0.8,
+    });
+
+    this.previewMaterial = new THREE.MeshBasicMaterial({
+      color: 0xffffff,
+      transparent: false,
+      opacity: 1,
+      blending: THREE.NormalBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      toneMapped: false,
     });
 
     this.shardGeometry = [new THREE.BufferGeometry(), new THREE.BufferGeometry()];
@@ -288,6 +308,8 @@ export class BoardRenderer {
       this.scene.add(mesh);
     }
 
+    this.initMatchPreview();
+
     const shardGeo = extractGeometry(shardGltf);
     shardGeo.center();
     shardGeo.computeBoundingSphere();
@@ -303,6 +325,66 @@ export class BoardRenderer {
     this.resize();
     this.lastFrameTime = performance.now() / 1000;
     this.raf = requestAnimationFrame(this.frame);
+  }
+
+  private initMatchPreview(): void {
+    const lineY = this.tileHeight + 0.12;
+    const boxY = this.tileHeight + 0.1;
+    const rowGeo = new THREE.PlaneGeometry(6.35, 0.2);
+    const colGeo = new THREE.PlaneGeometry(0.2, 6.35);
+    const outer = 0.99;
+    const inner = 0.86;
+    const boxShape = new THREE.Shape();
+    boxShape.moveTo(-outer, -outer);
+    boxShape.lineTo(outer, -outer);
+    boxShape.lineTo(outer, outer);
+    boxShape.lineTo(-outer, outer);
+    boxShape.closePath();
+    const boxHole = new THREE.Path();
+    boxHole.moveTo(-inner, -inner);
+    boxHole.lineTo(-inner, inner);
+    boxHole.lineTo(inner, inner);
+    boxHole.lineTo(inner, -inner);
+    boxHole.closePath();
+    boxShape.holes.push(boxHole);
+    const boxGeo = new THREE.ShapeGeometry(boxShape);
+    this.previewGeometries.push(rowGeo, colGeo, boxGeo);
+
+    const addPreviewMesh = (
+      list: THREE.Mesh[],
+      geometry: THREE.BufferGeometry,
+      x: number,
+      y: number,
+      z: number,
+    ) => {
+      const mesh = new THREE.Mesh(geometry, this.previewMaterial);
+      mesh.position.set(x, y, z);
+      mesh.rotation.set(-Math.PI / 2, 0, 0);
+      mesh.visible = false;
+      mesh.renderOrder = 6;
+      mesh.frustumCulled = false;
+      this.previewRoot.add(mesh);
+      list.push(mesh);
+    };
+
+    for (let r = 0; r < 9; r += 1) {
+      addPreviewMesh(this.previewRows, rowGeo, 0, lineY, (r - BOARD_CENTER) * CELL_PITCH);
+    }
+    for (let c = 0; c < 9; c += 1) {
+      addPreviewMesh(this.previewCols, colGeo, (c - BOARD_CENTER) * CELL_PITCH, lineY, 0);
+    }
+    for (let b = 0; b < 9; b += 1) {
+      const boxRow = (b / 3) | 0;
+      const boxCol = b % 3;
+      addPreviewMesh(
+        this.previewBoxes,
+        boxGeo,
+        (boxCol - 1) * 3 * CELL_PITCH,
+        boxY,
+        (boxRow - 1) * 3 * CELL_PITCH,
+      );
+    }
+    this.scene.add(this.previewRoot);
   }
 
   private setupLighting(): void {
@@ -400,20 +482,92 @@ export class BoardRenderer {
       const ease = easeOutCubic(t);
       const drop = (1 - ease) * 0.62;
       const pop = 1 + 0.07 * Math.sin(Math.PI * t) * (1 - t);
-      const scale = (0.82 + 0.18 * ease) * pop;
+      const highlighted = this.matchCells[cell] === 1;
+      const beat = this.reduceMotion ? 1 : 1 + 0.05 * Math.sin(now * 7 + cell * 0.35);
+      const scale = (0.82 + 0.18 * ease) * pop * (highlighted ? 1.04 * beat : 1);
 
-      this.dummy.position.set(x, this.tileBaseY + drop, z);
+      this.dummy.position.set(x, this.tileBaseY + drop + (highlighted ? 0.025 : 0), z);
       this.dummy.rotation.set(0, 0, 0);
       this.dummy.scale.setScalar(scale);
       this.dummy.updateMatrix();
       this.tileMesh.setMatrixAt(index, this.dummy.matrix);
-      this.tileMesh.setColorAt(index, paletteColor(colorId));
+      this.tileMesh.setColorAt(
+        index,
+        paletteColor(highlighted ? this.previewColorId : colorId),
+      );
       index += 1;
     }
     this.tileMesh.count = index;
     this.tileMesh.instanceMatrix.needsUpdate = true;
     if (this.tileMesh.instanceColor) this.tileMesh.instanceColor.needsUpdate = true;
     this.tileDirty = false;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Match preview (hover/keyboard highlight of units the piece would complete)
+  // ---------------------------------------------------------------------------
+
+  setMatchPreview(preview: MatchPreview | null, colorId = 1): void {
+    const next =
+      preview && preview.units > 0
+        ? {
+            rowsMask: preview.rowsMask,
+            colsMask: preview.colsMask,
+            boxesMask: preview.boxesMask,
+          }
+        : null;
+    const previous = this.previewMasks;
+    if (!next && !previous) return;
+    if (
+      next &&
+      previous &&
+      next.rowsMask === previous.rowsMask &&
+      next.colsMask === previous.colsMask &&
+      next.boxesMask === previous.boxesMask &&
+      colorId === this.previewColorId
+    ) {
+      return;
+    }
+
+    this.previewMasks = next;
+    if (next) {
+      this.previewColorId = colorId;
+      this.previewMaterial.color.copy(paletteColor(colorId));
+    }
+    this.matchCells.fill(0);
+    if (next) {
+      for (let r = 0; r < 9; r += 1) {
+        if (!((next.rowsMask >> r) & 1)) continue;
+        for (let c = 0; c < 9; c += 1) this.matchCells[r * 9 + c] = 1;
+      }
+      for (let c = 0; c < 9; c += 1) {
+        if (!((next.colsMask >> c) & 1)) continue;
+        for (let r = 0; r < 9; r += 1) this.matchCells[r * 9 + c] = 1;
+      }
+      for (let b = 0; b < 9; b += 1) {
+        if (!((next.boxesMask >> b) & 1)) continue;
+        const boxRow = (b / 3) | 0;
+        const boxCol = b % 3;
+        for (let dr = 0; dr < 3; dr += 1) {
+          for (let dc = 0; dc < 3; dc += 1) {
+            this.matchCells[(boxRow * 3 + dr) * 9 + boxCol * 3 + dc] = 1;
+          }
+        }
+      }
+    }
+
+    for (let r = 0; r < 9; r += 1) {
+      this.previewRows[r].visible = next ? ((next.rowsMask >> r) & 1) === 1 : false;
+    }
+    for (let c = 0; c < 9; c += 1) {
+      this.previewCols[c].visible = next ? ((next.colsMask >> c) & 1) === 1 : false;
+    }
+    for (let b = 0; b < 9; b += 1) {
+      this.previewBoxes[b].visible = next ? ((next.boxesMask >> b) & 1) === 1 : false;
+    }
+
+    this.tileDirty = true;
+    this.updateTiles(this.time);
   }
 
   // ---------------------------------------------------------------------------
@@ -708,7 +862,7 @@ export class BoardRenderer {
     this.lastFrameTime = now;
     this.time += dt;
 
-    let tilesAnimating = this.tileDirty;
+    let tilesAnimating = this.tileDirty || this.previewMasks !== null;
     if (!tilesAnimating) {
       for (let i = 0; i < 81; i += 1) {
         if (this.cells[i] && this.time - this.spawnAt[i] < TILE_SPAWN_SECONDS + 0.02) {
@@ -751,6 +905,8 @@ export class BoardRenderer {
     this.tileGeometry.dispose();
     this.tileMaterial.dispose();
     this.ghostMaterial.dispose();
+    this.previewMaterial.dispose();
+    for (const geometry of this.previewGeometries) geometry.dispose();
     this.shardGeometry[0].dispose();
     this.shardGeometry[1].dispose();
     this.shardMaterial.dispose();

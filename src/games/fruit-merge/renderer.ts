@@ -88,11 +88,12 @@ export function drawFruit(
   cx: number,
   cy: number,
   r: number,
-  options: { shadow?: boolean; alpha?: number } = {},
+  options: { shadow?: boolean; alpha?: number; angle?: number } = {},
 ): void {
   const look = FRUITS[Math.min(TIER_COUNT - 1, Math.max(0, tier))];
   const shadow = options.shadow ?? true;
   const alpha = options.alpha ?? 1;
+  const angle = options.angle ?? 0;
 
   ctx.save();
   ctx.globalAlpha *= alpha;
@@ -116,10 +117,17 @@ export function drawFruit(
     ctx.fill();
   }
 
-  // Stem/leaf peeking out from behind the top of the fruit.
+  // Stem/leaf peeking out from behind the top of the fruit; they roll with the fruit.
   if (look.pattern === 'stem' || look.pattern === 'seeds' || look.pattern === 'leaf') {
+    ctx.save();
+    if (angle !== 0) {
+      ctx.translate(cx, cy);
+      ctx.rotate(angle);
+      ctx.translate(-cx, -cy);
+    }
     drawStem(ctx, cx, cy - r, r, look.pattern === 'stem' ? look.leaf : '#7a4a2a');
     drawLeaf(ctx, cx + r * 0.26, cy - r * 0.98, r * 0.34, -0.45, look.leaf);
+    ctx.restore();
   }
 
   // Sphere body: radial light from the top-left, deeper colour around the bottom-right.
@@ -145,6 +153,14 @@ export function drawFruit(
   ctx.beginPath();
   ctx.arc(cx, cy, r * 0.995, 0, TAU);
   ctx.clip();
+
+  // Rotate surface patterns around the fruit centre so rolling is visible.
+  ctx.save();
+  if (angle !== 0) {
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    ctx.translate(-cx, -cy);
+  }
 
   if (look.pattern === 'stripes') {
     ctx.strokeStyle = look.accent;
@@ -208,6 +224,7 @@ export function drawFruit(
     }
     ctx.globalAlpha = alpha;
   }
+  ctx.restore();
 
   // Lower-right sphere shade for extra depth.
   const shade = ctx.createRadialGradient(
@@ -227,8 +244,14 @@ export function drawFruit(
   ctx.fill();
   ctx.restore();
 
-  // Cute face — kept upright while the fruit rolls, which reads as a soft toy.
+  // Cute face — it rotates with the fruit so you can read the roll and weight.
   if (r >= 12) {
+    ctx.save();
+    if (angle !== 0) {
+      ctx.translate(cx, cy);
+      ctx.rotate(angle);
+      ctx.translate(-cx, -cy);
+    }
     const eyeY = cy - r * 0.02;
     const eyeDx = r * 0.27;
     const eyeR = r * 0.1;
@@ -257,6 +280,7 @@ export function drawFruit(
     ctx.beginPath();
     ctx.arc(cx, cy + r * 0.14, r * 0.2, Math.PI * 0.2, Math.PI * 0.8);
     ctx.stroke();
+    ctx.restore();
   }
 
   // Glossy specular highlights.
@@ -627,7 +651,7 @@ export class MergeRenderer {
 
     // Settled fruits (oldest to newest)
     for (const fruit of model.fruits) {
-      drawFruit(ctx, fruit.tier, fruit.x, fruit.y, fruit.radius);
+      drawFruit(ctx, fruit.tier, fruit.x, fruit.y, fruit.radius, { angle: fruit.angle });
     }
 
     this.drawEffects(ctx, dt);

@@ -15,6 +15,10 @@ export interface FruitBody {
   y: number;
   radius: number;
   tier: number;
+  /** Angular velocity in rad/s (positive clockwise on screen). */
+  spin: number;
+  /** Orientation in radians, wrapped to [-π, π]. */
+  angle: number;
 }
 
 export interface MergeEvent {
@@ -55,6 +59,8 @@ interface FruitExports {
   cazh_fruit_fruit_y: (g: number, index: number) => number;
   cazh_fruit_fruit_radius: (g: number, index: number) => number;
   cazh_fruit_fruit_tier: (g: number, index: number) => number;
+  cazh_fruit_fruit_spin: (g: number, index: number) => number;
+  cazh_fruit_fruit_angle: (g: number, index: number) => number;
   cazh_fruit_score: (g: number) => number;
   cazh_fruit_best_tier: (g: number) => number;
   cazh_fruit_merges: (g: number) => number;
@@ -85,6 +91,8 @@ const REQUIRED_EXPORTS: Array<keyof FruitExports> = [
   'cazh_fruit_fruit_y',
   'cazh_fruit_fruit_radius',
   'cazh_fruit_fruit_tier',
+  'cazh_fruit_fruit_spin',
+  'cazh_fruit_fruit_angle',
   'cazh_fruit_score',
   'cazh_fruit_best_tier',
   'cazh_fruit_merges',
@@ -225,6 +233,8 @@ export class FruitMergeEngine {
         y: w.cazh_fruit_fruit_y(this.ptr, i),
         radius: w.cazh_fruit_fruit_radius(this.ptr, i),
         tier: w.cazh_fruit_fruit_tier(this.ptr, i) >>> 0,
+        spin: w.cazh_fruit_fruit_spin(this.ptr, i),
+        angle: w.cazh_fruit_fruit_angle(this.ptr, i),
       };
     }
     return {

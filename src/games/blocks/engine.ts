@@ -367,3 +367,98 @@ export function canPlaceOnBoard(
 export function pieceCellIndexes(piece: RackPiece, row: number, col: number): number[] {
   return piece.cells.map((cell) => (row + cell.dy) * BOARD_SIZE + (col + cell.dx));
 }
+
+export interface MatchPreview {
+  rowsMask: number;
+  colsMask: number;
+  boxesMask: number;
+  /** Completed rows + columns + 3×3 boxes. */
+  units: number;
+  /** Unique board cells belonging to at least one completed unit. */
+  cells: number[];
+}
+
+/**
+ * Preview-only helper: predicts which units a placement would complete, so the board can
+ * highlight matching rows/columns/boxes under the ghost. The Blood engine remains the
+ * authority once the piece is actually placed.
+ */
+export function previewMatches(
+  piece: RackPiece,
+  row: number,
+  col: number,
+  board: ArrayLike<number>,
+): MatchPreview {
+  const empty: MatchPreview = { rowsMask: 0, colsMask: 0, boxesMask: 0, units: 0, cells: [] };
+  if (!canPlaceOnBoard(piece, row, col, board)) return empty;
+
+  const filled = new Uint8Array(BOARD_CELLS);
+  for (let i = 0; i < BOARD_CELLS; i += 1) filled[i] = board[i] ? 1 : 0;
+  for (const index of pieceCellIndexes(piece, row, col)) filled[index] = 1;
+
+  let rowsMask = 0;
+  let colsMask = 0;
+  let boxesMask = 0;
+  let units = 0;
+
+  for (let r = 0; r < BOARD_SIZE; r += 1) {
+    let full = true;
+    for (let c = 0; c < BOARD_SIZE; c += 1) {
+      if (!filled[r * BOARD_SIZE + c]) {
+        full = false;
+        break;
+      }
+    }
+    if (full) {
+      rowsMask |= 1 << r;
+      units += 1;
+    }
+  }
+
+  for (let c = 0; c < BOARD_SIZE; c += 1) {
+    let full = true;
+    for (let r = 0; r < BOARD_SIZE; r += 1) {
+      if (!filled[r * BOARD_SIZE + c]) {
+        full = false;
+        break;
+      }
+    }
+    if (full) {
+      colsMask |= 1 << c;
+      units += 1;
+    }
+  }
+
+  for (let br = 0; br < 3; br += 1) {
+    for (let bc = 0; bc < 3; bc += 1) {
+      let full = true;
+      for (let dr = 0; dr < 3 && full; dr += 1) {
+        for (let dc = 0; dc < 3; dc += 1) {
+          if (!filled[(br * 3 + dr) * BOARD_SIZE + bc * 3 + dc]) {
+            full = false;
+            break;
+          }
+        }
+      }
+      if (full) {
+        boxesMask |= 1 << (br * 3 + bc);
+        units += 1;
+      }
+    }
+  }
+
+  if (!units) return empty;
+
+  const cells: number[] = [];
+  for (let index = 0; index < BOARD_CELLS; index += 1) {
+    if (!filled[index]) continue;
+    const r = (index / BOARD_SIZE) | 0;
+    const c = index % BOARD_SIZE;
+    const box = ((r / 3) | 0) * 3 + ((c / 3) | 0);
+    if (((rowsMask >> r) & 1) || ((colsMask >> c) & 1) || ((boxesMask >> box) & 1)) {
+      cells.push(index);
+    }
+  }
+
+  return { rowsMask, colsMask, boxesMask, units, cells };
+}

@@ -5,9 +5,11 @@ namespace fruit_merge
 // Playfield 400 x 560 units (y down, gravity +1800 units/s^2, floor y = 560, walls x = 0
 // and x = 400, overflow line y = 92). Eight tiers 0..7 with radii 15..72; only tiers 0..2
 // spawn, weighted 50/32/18. Physics runs on a fixed 1/120 s step with semi-implicit Euler
-// integration followed by iterative circle collision resolution (positional correction +
-// normal/tangential impulses) and floor friction. Identical tiers that touch merge into
-// the next tier at their midpoint; two tier-7 fruits pop away.
+// integration followed by iterative circle collision resolution. Disks have mass
+// proportional to area (r^2) and rotational inertia I = 1/2 m r^2; tangential contact
+// impulses (Coulomb friction) couple linear and angular velocity so fruit rolls across the
+// floor, walls and other fruit instead of sliding rigidly. Identical tiers that touch merge
+// into the next tier at their midpoint; two tier-7 fruits pop away.
 //
 // All state lives in the flat, fixed-size GameState struct owned by the host and passed
 // by pointer to every export (no hidden mutable globals, no heap).
@@ -52,20 +54,29 @@ const RADII: [f32; 8] = [15.0, 20.0, 26.0, 33.0, 41.0, 50.0, 60.0, 72.0]
 const MERGE_SCORES: [u32; 8] = [0, 10, 20, 40, 80, 160, 320, 640]
 const POP_SCORE: u32 = 1000
 
-// Solver tuning.
-const SOLVER_ITERS: u32 = 8
-const POS_CORRECTION: f32 = 0.8
-const PAIR_RESTITUTION: f32 = 0.12
-const WALL_RESTITUTION: f32 = 0.2
-const FLOOR_RESTITUTION: f32 = 0.12
+// Solver tuning. Fruit is weighty and settles quickly: low restitution, generous contact
+// friction for rolling, and a rolling-resistance damping on grounded spin.
+const SOLVER_ITERS: u32 = 10
+const POS_CORRECTION: f32 = 0.75
+const PAIR_RESTITUTION: f32 = 0.08
+const WALL_RESTITUTION: f32 = 0.18
+const FLOOR_RESTITUTION: f32 = 0.08
 const REST_VELOCITY: f32 = 40.0
-const PAIR_FRICTION: f32 = 0.2
-const FLOOR_FRICTION: f32 = 0.93
+const PAIR_FRICTION: f32 = 0.35
+const WALL_FRICTION: f32 = 0.45
+const FLOOR_FRICTION: f32 = 0.55
 const AIR_DAMPING: f32 = 0.999
+const SPIN_DAMPING: f32 = 0.99
+const ROLL_DAMPING: f32 = 0.96
+const REST_ROLL_SPEED: f32 = 2.0
 const MAX_SPEED: f32 = 2500.0
+const MAX_SPIN: f32 = 80.0
+const PI: f32 = 3.14159265
+const TAU: f32 = 6.28318531
 const MERGE_TOLERANCE: f32 = 0.5
 const MERGE_BOUNCE: f32 = 45.0
 const MERGE_MAX_SPEED: f32 = 260.0
+const MERGE_MAX_SPIN: f32 = 12.0
 
 @repr(C)
 pub struct GameState {
@@ -74,6 +85,9 @@ pub struct GameState {
     pub y: [f32; 96]
     pub vx: [f32; 96]
     pub vy: [f32; 96]
+    // Angular velocity (rad/s, positive clockwise in y-down screen space) and orientation.
+    pub spin: [f32; 96]
+    pub angle: [f32; 96]
     pub tier: [u8; 96]
     // Age in fixed steps since spawn (or since the last merge that created the fruit).
     pub age: [u32; 96]
@@ -181,6 +195,8 @@ priv fn remove_fruit(mut g: GameState, idx: u32) {
         g.y[k] = g.y[k + 1]
         g.vx[k] = g.vx[k + 1]
         g.vy[k] = g.vy[k + 1]
+        g.spin[k] = g.spin[k + 1]
+        g.angle[k] = g.angle[k + 1]
         g.tier[k] = g.tier[k + 1]
         g.age[k] = g.age[k + 1]
         k += 1
@@ -190,6 +206,8 @@ priv fn remove_fruit(mut g: GameState, idx: u32) {
     g.y[last] = 0.0
     g.vx[last] = 0.0
     g.vy[last] = 0.0
+    g.spin[last] = 0.0
+    g.angle[last] = 0.0
     g.tier[last] = 0
     g.age[last] = 0
     g.count = last
@@ -198,6 +216,63 @@ priv fn remove_fruit(mut g: GameState, idx: u32) {
 // ---------------------------------------------------------------------------
 // Collision solver: walls, floor and circle-circle contacts
 // ---------------------------------------------------------------------------
+
+// Mass and rotational inertia for a uniform-density disk: m = r^2, I = (1/2) m r^2 = r^4/2.
+// Returning inverse values keeps the contact solver division-free.
+priv fn inv_mass_of_radius(r: f32) -> f32 {
+    1.0 / (r * r)
+}
+
+priv fn inv_inertia_of_radius(r: f32) -> f32 {
+    2.0 / (r * r * r * r)
+}
+
+// Resolve a contact with a static surface (wall or floor). n is the inward surface normal
+// (from the surface toward the fruit centre), e is restitution and mu is Coulomb friction.
+// The contact sits at -n * r; friction at that point spins the fruit, so sliding turns into
+// rolling instead of the old rigid velocity clamp.
+priv fn apply_surface_contact(
+    mut g: GameState,
+    i: u32,
+    nx: f32,
+    ny: f32,
+    e: f32,
+    mu: f32,
+) {
+    let r = fruit_radius_at(g, i)
+    let inv_m = inv_mass_of_radius(r)
+    let inv_i = inv_inertia_of_radius(r)
+    let rcx = -nx * r
+    let rcy = -ny * r
+    let w = g.spin[i]
+    // Velocity of the material point at the contact: v + omega x rc.
+    let vcx = g.vx[i] - w * rcy
+    let vcy = g.vy[i] + w * rcx
+    let vn = vcx * nx + vcy * ny
+    if vn >= 0.0 {
+        return
+    }
+    let rep = if -vn > REST_VELOCITY { e } else { 0.0 }
+    let jn = -(1.0 + rep) * vn / inv_m
+    g.vx[i] += nx * jn * inv_m
+    g.vy[i] += ny * jn * inv_m
+    // Tangential friction impulse, clamped by Coulomb's law.
+    let tx = -ny
+    let ty = nx
+    let vt = vcx * tx + vcy * ty
+    let denom = inv_m + inv_i * r * r
+    let jt = -vt / denom
+    let limit = mu * jn
+    if jt > limit {
+        jt = limit
+    } else if jt < -limit {
+        jt = -limit
+    }
+    g.vx[i] += tx * jt * inv_m
+    g.vy[i] += ty * jt * inv_m
+    // Contact vector rc = -n*r crossed with the tangent is -r (for either surface).
+    g.spin[i] += inv_i * (-r * jt)
+}
 
 priv fn solve_bounds(mut g: GameState) {
     // Final positional clamp so no fruit can end a step outside the playfield.
@@ -224,6 +299,15 @@ priv fn solve_bounds(mut g: GameState) {
                 g.vy[i] = 0.0
             }
         }
+        // Sleep a grounded fruit once its rolling has nearly died out, so big piles do not
+        // creep forever on residual micro-slip.
+        if g.y[i] >= floor_y - 0.1 && std.f32.abs(g.vy[i]) < 1.0 {
+            let motion = std.f32.abs(g.vx[i]) + std.f32.abs(g.spin[i]) * r
+            if motion < REST_ROLL_SPEED {
+                g.vx[i] = 0.0
+                g.spin[i] = 0.0
+            }
+        }
     }
 }
 
@@ -237,33 +321,22 @@ priv fn solve(mut g: GameState, iters: u32) {
             let hi = FIELD_W - r
             if g.x[i] < lo {
                 g.x[i] = lo
-                if g.vx[i] < 0.0 {
-                    g.vx[i] = -g.vx[i] * WALL_RESTITUTION
-                }
-                g.vy[i] *= FLOOR_FRICTION
+                apply_surface_contact(mut g, i, 1.0, 0.0, WALL_RESTITUTION, WALL_FRICTION)
             } else if g.x[i] > hi {
                 g.x[i] = hi
-                if g.vx[i] > 0.0 {
-                    g.vx[i] = -g.vx[i] * WALL_RESTITUTION
-                }
-                g.vy[i] *= FLOOR_FRICTION
+                apply_surface_contact(mut g, i, -1.0, 0.0, WALL_RESTITUTION, WALL_FRICTION)
             }
             let floor_y = FIELD_H - r
             if g.y[i] > floor_y {
                 g.y[i] = floor_y
-                if g.vy[i] > 0.0 {
-                    if g.vy[i] > REST_VELOCITY {
-                        g.vy[i] = -g.vy[i] * FLOOR_RESTITUTION
-                    } else {
-                        g.vy[i] = 0.0
-                    }
-                }
+                apply_surface_contact(mut g, i, 0.0, -1.0, FLOOR_RESTITUTION, FLOOR_FRICTION)
             }
         }
         // Circle-circle contacts: positional correction plus normal/tangential impulses.
         for i in 0..n {
             let ri = fruit_radius_at(g, i)
-            let wi = 1.0 / (ri * ri)
+            let wi = inv_mass_of_radius(ri)
+            let inv_ii = inv_inertia_of_radius(ri)
             for j in (i + 1)..n {
                 let rj = fruit_radius_at(g, j)
                 let rsum = ri + rj
@@ -278,7 +351,8 @@ priv fn solve(mut g: GameState, iters: u32) {
                         nx = dx / d
                         ny = dy / d
                     }
-                    let wj = 1.0 / (rj * rj)
+                    let wj = inv_mass_of_radius(rj)
+                    let inv_ij = inv_inertia_of_radius(rj)
                     let wsum = wi + wj
                     // Positional correction weighted by inverse mass (mass ~ r^2).
                     let corr = (rsum - d) * POS_CORRECTION / wsum
@@ -286,9 +360,13 @@ priv fn solve(mut g: GameState, iters: u32) {
                     g.y[i] -= ny * corr * wi
                     g.x[j] += nx * corr * wj
                     g.y[j] += ny * corr * wj
-                    // Normal impulse (restitution only above the rest threshold).
-                    let rvx = g.vx[j] - g.vx[i]
-                    let rvy = g.vy[j] - g.vy[i]
+                    // Relative velocity of the two contact points, including spin.
+                    // Contact on i is at n*ri, on j at -n*rj: omega x r contributes
+                    // (-w*ry, w*rx) to each contact point.
+                    let wsi = g.spin[i]
+                    let wsj = g.spin[j]
+                    let rvx = (g.vx[j] + wsj * ny * rj) - (g.vx[i] - wsi * ny * ri)
+                    let rvy = (g.vy[j] - wsj * nx * rj) - (g.vy[i] + wsi * nx * ri)
                     let vn = rvx * nx + rvy * ny
                     if vn < 0.0 {
                         let e = if -vn > REST_VELOCITY { PAIR_RESTITUTION } else { 0.0 }
@@ -297,11 +375,12 @@ priv fn solve(mut g: GameState, iters: u32) {
                         g.vy[i] -= ny * jn * wi
                         g.vx[j] += nx * jn * wj
                         g.vy[j] += ny * jn * wj
-                        // Coulomb-clamped tangential friction impulse.
+                        // Coulomb-clamped tangential friction impulse with rotational coupling.
                         let tx = -ny
                         let ty = nx
                         let vt = rvx * tx + rvy * ty
-                        let jt = -vt / wsum
+                        let denom = wsum + inv_ii * ri * ri + inv_ij * rj * rj
+                        let jt = -vt / denom
                         let limit = PAIR_FRICTION * jn
                         if jt > limit {
                             jt = limit
@@ -312,6 +391,9 @@ priv fn solve(mut g: GameState, iters: u32) {
                         g.vy[i] -= ty * jt * wi
                         g.vx[j] += tx * jt * wj
                         g.vy[j] += ty * jt * wj
+                        // Friction torques: rc_i x (-t*jt) = -ri*jt and rc_j x (t*jt) = -rj*jt.
+                        g.spin[i] += inv_ii * (-ri * jt)
+                        g.spin[j] += inv_ij * (-rj * jt)
                     }
                 }
             }
@@ -367,10 +449,22 @@ priv fn apply_merge(mut g: GameState, i: u32, j: u32) {
     if y > FIELD_H - r {
         y = FIELD_H - r
     }
+    // Conserve angular momentum across the merge: I = r^4/2 for a disk, so the larger
+    // fruit inherits a scaled-down average spin (and keeps the parents' mean orientation).
+    let r_old = RADII[t]
+    let ratio = r_old / r
+    let nspin = (g.spin[i] + g.spin[j]) * 0.5 * ratio * ratio * ratio * ratio
+    if nspin > MERGE_MAX_SPIN {
+        nspin = MERGE_MAX_SPIN
+    } else if nspin < -MERGE_MAX_SPIN {
+        nspin = -MERGE_MAX_SPIN
+    }
+    g.angle[i] = (g.angle[i] + g.angle[j]) * 0.5
     g.x[i] = x
     g.y[i] = y
     g.vx[i] = nvx
     g.vy[i] = nvy
+    g.spin[i] = nspin
     g.tier[i] = nt.to_u8()
     g.age[i] = 0
     remove_fruit(mut g, j)
@@ -463,6 +557,8 @@ priv fn reset_state(mut g: GameState, seed_lo: u32, seed_hi: u32) {
         g.y[i] = 0.0
         g.vx[i] = 0.0
         g.vy[i] = 0.0
+        g.spin[i] = 0.0
+        g.angle[i] = 0.0
         g.tier[i] = 0
         g.age[i] = 0
     }
@@ -509,15 +605,16 @@ priv fn advance(mut g: GameState) {
         g.cooldown -= 1
     }
     let n = g.count
-    // Integrate: floor friction for resting fruits, gravity, light air drag, position update.
+    // Integrate: gravity, light air drag, rolling resistance on grounded spin, position update.
     for i in 0..n {
         let r = fruit_radius_at(g, i)
         if g.y[i] + r >= FIELD_H - 0.5 {
-            g.vx[i] *= FLOOR_FRICTION
+            g.spin[i] *= ROLL_DAMPING
         }
         g.vy[i] += GRAVITY * DT
         g.vx[i] *= AIR_DAMPING
         g.vy[i] *= AIR_DAMPING
+        g.spin[i] *= SPIN_DAMPING
         if g.vx[i] > MAX_SPEED {
             g.vx[i] = MAX_SPEED
         } else if g.vx[i] < -MAX_SPEED {
@@ -528,8 +625,20 @@ priv fn advance(mut g: GameState) {
         } else if g.vy[i] < -MAX_SPEED {
             g.vy[i] = -MAX_SPEED
         }
+        if g.spin[i] > MAX_SPIN {
+            g.spin[i] = MAX_SPIN
+        } else if g.spin[i] < -MAX_SPIN {
+            g.spin[i] = -MAX_SPIN
+        }
         g.x[i] += g.vx[i] * DT
         g.y[i] += g.vy[i] * DT
+        let a = g.angle[i] + g.spin[i] * DT
+        if a > PI {
+            a -= TAU
+        } else if a < -PI {
+            a += TAU
+        }
+        g.angle[i] = a
         g.age[i] += 1
     }
     // Resolve contacts, then merge/pop and re-settle until the pile is stable.
@@ -569,6 +678,8 @@ priv fn try_drop(mut g: GameState, x: f32) -> u32 {
     g.y[i] = -r
     g.vx[i] = 0.0
     g.vy[i] = 0.0
+    g.spin[i] = 0.0
+    g.angle[i] = 0.0
     g.tier[i] = tier.to_u8()
     g.age[i] = 0
     g.count = i + 1
@@ -630,6 +741,22 @@ pub fn fruit_tier(g: GameState, i: u32) -> u32 {
         return 0
     }
     g.tier[i].to_u32()
+}
+
+@export("cazh_fruit_fruit_spin")
+pub fn fruit_spin(g: GameState, i: u32) -> f32 {
+    if i >= g.count {
+        return 0.0
+    }
+    g.spin[i]
+}
+
+@export("cazh_fruit_fruit_angle")
+pub fn fruit_angle(g: GameState, i: u32) -> f32 {
+    if i >= g.count {
+        return 0.0
+    }
+    g.angle[i]
 }
 
 @export("cazh_fruit_score")

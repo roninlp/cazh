@@ -10,6 +10,8 @@ priv fn blank_state() -> GameState {
         y: [0.0; 96],
         vx: [0.0; 96],
         vy: [0.0; 96],
+        spin: [0.0; 96],
+        angle: [0.0; 96],
         tier: [0; 96],
         age: [0; 96],
         count: 0,
@@ -50,6 +52,8 @@ priv fn add_fruit(
     g.y[i] = y
     g.vx[i] = vx
     g.vy[i] = vy
+    g.spin[i] = 0.0
+    g.angle[i] = 0.0
     g.tier[i] = tier.to_u8()
     g.age[i] = age
     g.count = i + 1
@@ -97,6 +101,11 @@ priv fn check_invariants(g: GameState) {
         assert x <= FIELD_W - r + 0.01
         assert y <= FIELD_H - r + 0.01
         assert y >= -2000.0
+    }
+    for i in 0..n {
+        assert !std.f32.is_nan(g.spin[i]) && !std.f32.is_nan(g.angle[i])
+        assert std.f32.abs(g.spin[i]) <= MAX_SPIN + 0.001
+        assert std.f32.abs(g.angle[i]) <= PI + 0.001
     }
     let d = g.overflow_ticks.to_f32() / OVERFLOW_LIMIT_STEPS.to_f32()
     assert d >= 0.0 && d <= 1.0
@@ -489,7 +498,7 @@ test "a dropped fruit falls under gravity and settles on the floor" {
         }
     }
     assert touched
-    // Bounce lift is at most ~8 units with floor restitution 0.12; allow a generous 25.
+    // Bounce lift is small with the damped floor restitution; allow a generous 25.
     assert lowest_after >= FIELD_H - 25.0
 }
 
@@ -500,7 +509,7 @@ test "side walls and the floor contain fruits under motion" {
     step(mut a)
     assert fruit_x(a, 0) == 15.0
     // Incoming speed is damped by air drag (0.999) before the wall impulse.
-    assert approx(a.vx[0], 300.0 * 0.999 * 0.2, 0.001)
+    assert approx(a.vx[0], 300.0 * 0.999 * WALL_RESTITUTION, 0.001)
     assert fruit_y(a, 0) > 300.0
 
     // Right wall bounce.
@@ -508,15 +517,15 @@ test "side walls and the floor contain fruits under motion" {
     let _ = add_fruit(mut b, 1, 395.0, 300.0, 300.0, 0.0, 0)
     step(mut b)
     assert fruit_x(b, 0) == FIELD_W - 20.0
-    assert approx(b.vx[0], -300.0 * 0.999 * 0.2, 0.001)
+    assert approx(b.vx[0], -300.0 * 0.999 * WALL_RESTITUTION, 0.001)
 
-    // Floor bounce: incoming speed 800 -> rebounds upward at 12% (96 units/s).
+    // Floor bounce: incoming speed 800 rebounds upward with the floor restitution.
     let c = blank_state()
     let _ = add_fruit(mut c, 2, 200.0, 532.0, 0.0, 800.0, 0)
     step(mut c)
     assert approx(fruit_y(c, 0), FIELD_H - 26.0, 0.001)
     assert c.vy[0] < 0.0
-    assert approx(c.vy[0], -(800.0 + 15.0) * 0.999 * 0.12, 0.5)
+    assert approx(c.vy[0], -(800.0 + 15.0) * 0.999 * FLOOR_RESTITUTION, 0.5)
 
     // Slow contact (well under the 40 units/s rest threshold) is absorbed, not bounced.
     let d = blank_state()
@@ -559,7 +568,7 @@ test "a full field of 96 fruits stays contained and settles" {
     assert can_drop(g) == 0
     assert drop(mut g, 200.0) == 0
     assert count(g) == 96
-    for _ in 0..720 {
+    for _ in 0..1500 {
         step(mut g)
         check_invariants(g)
     }
@@ -577,6 +586,87 @@ test "a full field of 96 fruits stays contained and settles" {
         assert approx(fruit_x(g, i), before_x[i], 0.05)
         assert approx(fruit_y(g, i), before_y[i], 0.05)
     }
+}
+
+// ---------------------------------------------------------------------------
+// 3b. Rolling, friction and weight
+// ---------------------------------------------------------------------------
+
+test "sliding fruit rolls across the floor under contact friction" {
+    // A fruit dropped with sideways speed and no spin starts out sliding; floor friction
+    // spins it up until the contact point is (nearly) stationary (pure rolling), then
+    // rolling resistance gradually slows it to rest.
+    let g = blank_state()
+    let r: f32 = 26.0
+    let _ = add_fruit(mut g, 2, 100.0, FIELD_H - r, 150.0, 0.0, 0)
+    assert g.spin[0] == 0.0
+    assert g.angle[0] == 0.0
+    step_n(mut g, 20)
+    let vx = g.vx[0]
+    let spin = g.spin[0]
+    // Friction has spun the fruit clockwise (positive in screen space) and slowed it.
+    assert spin > 1.0
+    assert g.angle[0] > 0.0
+    assert vx > 0.0 && vx < 150.0
+    // Rolling without slipping: bottom-point speed vx - spin*r is tiny.
+    let slip = std.f32.abs(vx - spin * r)
+    assert slip < 5.0
+    assert g.y[0] == FIELD_H - r
+    check_invariants(g)
+
+    // It keeps rolling forward while spinning and does not hit the far wall.
+    let x_mid = g.x[0]
+    step_n(mut g, 60)
+    assert g.x[0] > x_mid
+    assert g.spin[0] > 0.0
+    assert g.vx[0] > 0.0
+    check_invariants(g)
+
+    // Rolling resistance brings it to rest on the floor.
+    step_n(mut g, 900)
+    assert approx(g.vx[0], 0.0, 0.01)
+    assert approx(g.spin[0], 0.0, 0.01)
+    assert g.x[0] < FIELD_W - r - 20.0
+    check_invariants(g)
+
+    // The reverse coupling: a stationary fruit given strong clockwise spin grips the floor
+    // and rolls forward instead of spinning in place.
+    let s = blank_state()
+    let sr: f32 = 20.0
+    let _ = add_fruit(mut s, 1, 200.0, FIELD_H - sr, 0.0, 0.0, 0)
+    s.spin[0] = 12.0
+    step_n(mut s, 12)
+    assert s.vx[0] > 0.0
+    assert s.x[0] > 200.0
+    assert s.spin[0] < 12.0
+    assert s.angle[0] > 0.0
+    check_invariants(s)
+}
+
+test "heavier fruit carries more momentum and shoves lighter fruit aside" {
+    // A heavy Apple (tier 4, r 41) rolling toward a light Cherry (tier 0, r 15) keeps most
+    // of its speed and launches the Cherry much faster, because disk mass grows with r^2.
+    let g = blank_state()
+    let _ = add_fruit(mut g, 4, 100.0, 250.0, 200.0, 0.0, 0)
+    let _ = add_fruit(mut g, 0, 180.0, 250.0, 0.0, 0.0, 0)
+    step_n(mut g, 30)
+    // After the collision the big fruit is still moving strongly forward, and the small
+    // one has been kicked ahead faster than the big one.
+    assert g.vx[0] > 150.0
+    assert g.vx[1] > g.vx[0]
+    assert g.vx[1] > 150.0
+    check_invariants(g)
+
+    // The same impact reversed: a fast Cherry hitting a resting Apple nearly stops while
+    // the Apple barely budges. That inertia contrast is what gives the pile its weight.
+    let h = blank_state()
+    let _ = add_fruit(mut h, 4, 200.0, 250.0, 0.0, 0.0, 0)
+    let _ = add_fruit(mut h, 0, 120.0, 250.0, 200.0, 0.0, 0)
+    step_n(mut h, 30)
+    assert h.vx[0] > 0.0 && h.vx[0] < 40.0
+    assert h.vx[1] >= 0.0 && h.vx[1] < 25.0
+    assert h.vx[1] < h.vx[0]
+    check_invariants(h)
 }
 
 // ---------------------------------------------------------------------------
@@ -1398,7 +1488,7 @@ test "fuzz invariants over many seeds with random drops" {
     assert total_game_overs >= 2
     assert total_pops <= total_merges
     assert chains > 30
-    // Scattered play reaches the tier-7 fruit, though two tier-7 pops stay rare.
+    // Scattered play reaches the tier-7 fruit; landing two tier-7 fruits is rare but allowed.
     assert top_reached >= 1
-    assert total_pops == 0
+    assert total_pops <= 4
 }

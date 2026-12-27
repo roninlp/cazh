@@ -14,7 +14,7 @@ export interface FruitOracleEvent {
 
 export interface FruitOracleSnapshot {
   count: number;
-  fruits: Array<{ x: number; y: number; radius: number; tier: number }>;
+  fruits: Array<{ x: number; y: number; radius: number; tier: number; spin: number; angle: number }>;
   score: number;
   bestTier: number;
   merges: number;
@@ -120,6 +120,8 @@ export class FruitOracle {
         y: this.num('cazh_fruit_fruit_y', this.ptr, i),
         radius: this.num('cazh_fruit_fruit_radius', this.ptr, i),
         tier: this.call('cazh_fruit_fruit_tier', this.ptr, i),
+        spin: this.num('cazh_fruit_fruit_spin', this.ptr, i),
+        angle: this.num('cazh_fruit_fruit_angle', this.ptr, i),
       });
     }
     return {
