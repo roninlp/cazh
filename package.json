@@ -1,0 +1,38 @@
+{
+  "name": "cazh",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "cazh — a growing shelf of small, tactile browser games with Blood + WebAssembly engines.",
+  "scripts": {
+    "dev": "bun run engine:build && vite",
+    "build": "bun run engine:build && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "engine:build": "bun scripts/build-engines.mjs",
+    "engine:test": "bun scripts/test-engines.mjs",
+    "new:game": "bun scripts/new-game.mjs",
+    "test": "vitest run",
+    "test:e2e": "playwright test",
+    "typecheck": "tsc --noEmit",
+    "verify": "bun run engine:test && bun run test && bun run typecheck && bun run test:e2e && bun run build"
+  },
+  "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^6.0.1",
+    "@fontsource-variable/jetbrains-mono": "^6.0.1",
+    "@fontsource-variable/manrope": "^6.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@types/three": "^0.188.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6",
+    "vitest": "^5.1.2"
+  }
+}

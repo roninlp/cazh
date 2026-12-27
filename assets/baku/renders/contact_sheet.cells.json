@@ -1,0 +1,73 @@
+{
+  "cells": [
+    {
+      "blank": false,
+      "clipped": 0.0018,
+      "col": 0,
+      "frame": null,
+      "index": 0,
+      "label": "hero_board.png",
+      "mean_luma": 0.2646,
+      "near_black": 0.0177,
+      "rect": [
+        2,
+        57,
+        800,
+        600
+      ],
+      "row": 0
+    },
+    {
+      "blank": false,
+      "clipped": 0.0109,
+      "col": 1,
+      "frame": null,
+      "index": 1,
+      "label": "tile_closeup.png",
+      "mean_luma": 0.576,
+      "near_black": 0.001,
+      "rect": [
+        804,
+        57,
+        800,
+        600
+      ],
+      "row": 0
+    },
+    {
+      "blank": false,
+      "clipped": 0.0005,
+      "col": 0,
+      "frame": null,
+      "index": 2,
+      "label": "shard_view.png",
+      "mean_luma": 0.4519,
+      "near_black": 0.0002,
+      "rect": [
+        2,
+        714,
+        800,
+        600
+      ],
+      "row": 1
+    },
+    {
+      "blank": false,
+      "clipped": 0.0,
+      "col": 1,
+      "frame": null,
+      "index": 3,
+      "label": "board_top.png",
+      "mean_luma": 0.3363,
+      "near_black": 0.0,
+      "rect": [
+        804,
+        714,
+        800,
+        600
+      ],
+      "row": 1
+    }
+  ],
+  "sheet": "/home/ronin/Projects/cazh/assets/baku/renders/contact_sheet.png"
+}

@@ -1,0 +1,9 @@
+import { createRoot } from 'react-dom/client';
+import '@fontsource-variable/bricolage-grotesque';
+import '@fontsource-variable/manrope';
+import '@fontsource-variable/jetbrains-mono';
+import './styles/global.css';
+import './styles/home.css';
+import { App } from './App';
+
+createRoot(document.getElementById('root')!).render(<App />);

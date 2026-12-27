@@ -1,0 +1,692 @@
+namespace blocks
+
+// Blocks rules engine: 9x9 board, 3-slot rack, 24..34 weighted polyominoes.
+// All state lives in the flat GameState struct passed in by the host as a pointer.
+
+const BOARD_W: u32 = 9
+const BOARD_H: u32 = 9
+const BOARD_CELLS: u32 = 81
+const RACK_SLOTS: u32 = 3
+const NUM_SHAPES: u32 = 34
+const TOTAL_WEIGHT: u32 = 95
+
+// Each mask is normalized so the bounding box top-left is (0, 0). Bit dy * 3 + dx.
+const SHAPES: [u32; 34] = [
+    1,   // 0  dot
+    3,   // 1  horizontal domino
+    9,   // 2  vertical domino
+    7,   // 3  horizontal I3
+    73,  // 4  vertical I3
+    25,  // 5  L tromino A
+    19,  // 6  L tromino B
+    11,  // 7  L tromino C
+    26,  // 8  L tromino D
+    27,  // 9  2x2 square
+    23,  // 10 T up
+    58,  // 11 T down
+    89,  // 12 T right (stem left)
+    154, // 13 T left (stem right)
+    201, // 14 L tetromino vertical
+    210, // 15 J tetromino vertical
+    15,  // 16 L tetromino horizontal
+    39,  // 17 J tetromino horizontal
+    30,  // 18 S tetromino horizontal
+    51,  // 19 Z tetromino horizontal
+    153, // 20 S tetromino vertical
+    90,  // 21 Z tetromino vertical
+    186, // 22 plus pentomino
+    61,  // 23 U pentomino open top
+    47,  // 24 U pentomino open bottom
+    203, // 25 U pentomino sideways
+    457, // 26 L pentomino
+    484, // 27 J pentomino
+    91,  // 28 P pentomino
+    273, // 29 main diagonal 3
+    84,  // 30 anti-diagonal 3
+    219, // 31 2x3 rectangle
+    63,  // 32 3x2 rectangle
+    511, // 33 3x3 square
+]
+
+const WEIGHTS: [u32; 34] = [
+    10, // dot
+    8,  // horizontal domino
+    8,  // vertical domino
+    5,  // horizontal I3
+    5,  // vertical I3
+    4,  // L tromino A
+    4,  // L tromino B
+    3,  // L tromino C
+    3,  // L tromino D
+    5,  // 2x2 square
+    3,  // T up
+    3,  // T down
+    2,  // T right
+    2,  // T left
+    2,  // L tetromino vertical
+    2,  // J tetromino vertical
+    2,  // L tetromino horizontal
+    2,  // J tetromino horizontal
+    2,  // S tetromino horizontal
+    2,  // Z tetromino horizontal
+    2,  // S tetromino vertical
+    2,  // Z tetromino vertical
+    1,  // plus
+    1,  // U open top
+    1,  // U open bottom
+    1,  // U sideways
+    1,  // L pentomino
+    1,  // J pentomino
+    1,  // P pentomino
+    2,  // main diagonal
+    2,  // anti-diagonal
+    1,  // 2x3 rectangle
+    1,  // 3x2 rectangle
+    1,  // 3x3 square
+]
+
+@repr(C)
+pub struct GameState {
+    pub board: [u8; 81]
+    pub rack_ids: [u8; 3]
+    pub rack_colors: [u8; 3]
+    pub rng: u32
+    pub score: u32
+    pub streak: u32
+    pub best_streak: u32
+    pub moves: u32
+    pub total_units: u32
+    pub best_combo: u32
+    pub game_over: u32
+    pub last_gain: u32
+    pub last_place_bonus: u32
+    pub last_cell_bonus: u32
+    pub last_line_bonus: u32
+    pub last_combo_bonus: u32
+    pub last_streak_bonus: u32
+    pub last_units: u32
+    pub last_streak: u32
+    pub last_cleared_count: u32
+    pub last_cleared_cells: [u8; 81]
+    pub last_rows_mask: u32
+    pub last_cols_mask: u32
+    pub last_boxes_mask: u32
+    pub last_placed_count: u32
+    pub last_refilled: u32
+    pub last_game_over: u32
+    pub last_slot: u32
+    pub last_row: u32
+    pub last_col: u32
+}
+
+// ---------------------------------------------------------------------------
+// RNG
+// ---------------------------------------------------------------------------
+
+@overflow(wrap)
+priv fn mix32(x: u32) -> u32 {
+    let y = x
+    y ^= y >> 16
+    y *= 0x7feb352d
+    y ^= y >> 15
+    y *= 0x846ca68b
+    y ^= y >> 16
+    y
+}
+
+@overflow(wrap)
+priv fn next_rng(mut g: GameState) -> u32 {
+    let x = g.rng
+    x ^= x << 13
+    x ^= x >> 17
+    x ^= x << 5
+    if x == 0 {
+        x = 0x6d2b79f5
+    }
+    g.rng = x
+    x
+}
+
+priv fn random_shape(mut g: GameState) -> u32 {
+    let roll = next_rng(mut g) % TOTAL_WEIGHT
+    let acc: u32 = 0
+    for sid: u32 in 0..NUM_SHAPES {
+        let w = WEIGHTS[sid]
+        if roll < acc + w {
+            return sid
+        }
+        acc += w
+    }
+    NUM_SHAPES - 1
+}
+
+priv fn random_color(mut g: GameState) -> u8 {
+    (1 + next_rng(mut g) % 8).to_u8()
+}
+
+// ---------------------------------------------------------------------------
+// Shape geometry
+// ---------------------------------------------------------------------------
+
+priv fn popcount(x: u32) -> u32 {
+    let bits = x
+    let count: u32 = 0
+    while bits != 0 {
+        count += bits & 1
+        bits >>= 1
+    }
+    count
+}
+
+priv fn shape_min_dx(mask: u32) -> u32 {
+    let best: u32 = 3
+    for dy: u32 in 0..3 {
+        for dx: u32 in 0..3 {
+            let bit = dy * 3 + dx
+            if ((mask >> bit) & 1) != 0 && dx < best {
+                best = dx
+            }
+        }
+    }
+    best
+}
+
+priv fn shape_min_dy(mask: u32) -> u32 {
+    let best: u32 = 3
+    for dy: u32 in 0..3 {
+        for dx: u32 in 0..3 {
+            let bit = dy * 3 + dx
+            if ((mask >> bit) & 1) != 0 && dy < best {
+                best = dy
+            }
+        }
+    }
+    best
+}
+
+priv fn shape_max_dx(mask: u32) -> u32 {
+    let best: u32 = 0
+    for dy: u32 in 0..3 {
+        for dx: u32 in 0..3 {
+            let bit = dy * 3 + dx
+            if ((mask >> bit) & 1) != 0 && dx > best {
+                best = dx
+            }
+        }
+    }
+    best
+}
+
+priv fn shape_max_dy(mask: u32) -> u32 {
+    let best: u32 = 0
+    for dy: u32 in 0..3 {
+        for dx: u32 in 0..3 {
+            let bit = dy * 3 + dx
+            if ((mask >> bit) & 1) != 0 && dy > best {
+                best = dy
+            }
+        }
+    }
+    best
+}
+
+priv fn shape_width(mask: u32) -> u32 {
+    if mask == 0 {
+        return 0
+    }
+    shape_max_dx(mask) - shape_min_dx(mask) + 1
+}
+
+priv fn shape_height(mask: u32) -> u32 {
+    if mask == 0 {
+        return 0
+    }
+    shape_max_dy(mask) - shape_min_dy(mask) + 1
+}
+
+priv fn shape_fits_at(g: GameState, mask: u32, row: u32, col: u32) -> bool {
+    if mask == 0 || row >= BOARD_H || col >= BOARD_W {
+        return false
+    }
+    let w = shape_width(mask)
+    let h = shape_height(mask)
+    if w == 0 || h == 0 || w > BOARD_W || h > BOARD_H {
+        return false
+    }
+    if row > BOARD_H - h || col > BOARD_W - w {
+        return false
+    }
+    let min_dx = shape_min_dx(mask)
+    let min_dy = shape_min_dy(mask)
+    for dy: u32 in 0..3 {
+        for dx: u32 in 0..3 {
+            let bit = dy * 3 + dx
+            if ((mask >> bit) & 1) != 0 {
+                let r = row + (dy - min_dy)
+                let c = col + (dx - min_dx)
+                if r >= BOARD_H || c >= BOARD_W {
+                    return false
+                }
+                if g.board[r * BOARD_W + c] != 0 {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+priv fn shape_fits_anywhere(g: GameState, mask: u32) -> bool {
+    if mask == 0 {
+        return false
+    }
+    let w = shape_width(mask)
+    let h = shape_height(mask)
+    if w == 0 || h == 0 || w > BOARD_W || h > BOARD_H {
+        return false
+    }
+    let max_r = BOARD_H - h
+    let max_c = BOARD_W - w
+    let r: u32 = 0
+    while r <= max_r {
+        let c: u32 = 0
+        while c <= max_c {
+            if shape_fits_at(g, mask, r, c) {
+                return true
+            }
+            c += 1
+        }
+        r += 1
+    }
+    false
+}
+
+priv fn rack_mask(g: GameState, slot: u32) -> u32 {
+    let id = g.rack_ids[slot].to_u32()
+    if id == 0 || id > NUM_SHAPES {
+        return 0
+    }
+    SHAPES[id - 1]
+}
+
+priv fn rack_has_move(g: GameState) -> bool {
+    for slot: u32 in 0..RACK_SLOTS {
+        let mask = rack_mask(g, slot)
+        if mask != 0 && shape_fits_anywhere(g, mask) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn any_shape_fits(g: GameState) -> bool {
+    for sid: u32 in 0..NUM_SHAPES {
+        if shape_fits_anywhere(g, SHAPES[sid]) {
+            return true
+        }
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------
+// State helpers
+// ---------------------------------------------------------------------------
+
+priv fn zero_last(mut g: GameState) {
+    g.last_gain = 0
+    g.last_place_bonus = 0
+    g.last_cell_bonus = 0
+    g.last_line_bonus = 0
+    g.last_combo_bonus = 0
+    g.last_streak_bonus = 0
+    g.last_units = 0
+    g.last_streak = 0
+    g.last_cleared_count = 0
+    for i: u32 in 0..BOARD_CELLS {
+        g.last_cleared_cells[i] = 0
+    }
+    g.last_rows_mask = 0
+    g.last_cols_mask = 0
+    g.last_boxes_mask = 0
+    g.last_placed_count = 0
+    g.last_refilled = 0
+    g.last_game_over = 0
+    g.last_slot = 0
+    g.last_row = 0
+    g.last_col = 0
+}
+
+priv fn refill_rack(mut g: GameState) {
+    let tries: u32 = 0
+    while tries < 64 {
+        for slot: u32 in 0..RACK_SLOTS {
+            let sid = random_shape(mut g)
+            g.rack_ids[slot] = (sid + 1).to_u8()
+            g.rack_colors[slot] = random_color(mut g)
+        }
+        if rack_has_move(g) {
+            return
+        }
+        if !any_shape_fits(g) {
+            return
+        }
+        tries += 1
+    }
+    // Retries exhausted while some shape could fit: force a fitting shape into slot 0.
+    for sid: u32 in 0..NUM_SHAPES {
+        if shape_fits_anywhere(g, SHAPES[sid]) {
+            g.rack_ids[0] = (sid + 1).to_u8()
+            g.rack_colors[0] = random_color(mut g)
+            return
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Exports: lifecycle
+// ---------------------------------------------------------------------------
+
+@export("cazh_blocks_state_size")
+pub fn state_size() -> u32 {
+    std.mem.size_of<GameState>().to_u32()
+}
+
+@export("cazh_blocks_reset")
+pub fn reset(mut g: GameState, seed_lo: u32, seed_hi: u32) {
+    for i: u32 in 0..BOARD_CELLS {
+        g.board[i] = 0
+    }
+    for slot: u32 in 0..RACK_SLOTS {
+        g.rack_ids[slot] = 0
+        g.rack_colors[slot] = 0
+    }
+    g.score = 0
+    g.streak = 0
+    g.best_streak = 0
+    g.moves = 0
+    g.total_units = 0
+    g.best_combo = 0
+    g.game_over = 0
+    zero_last(mut g)
+    let inner = mix32(seed_hi ^ 0x9e3779b9)
+    let mixed = mix32(seed_lo ^ inner)
+    g.rng = mixed
+    if g.rng == 0 {
+        g.rng = 0x6d2b79f5
+    }
+    refill_rack(mut g)
+    g.game_over = if rack_has_move(g) { 0 } else { 1 }
+}
+
+@export("cazh_blocks_place")
+@overflow(wrap)
+pub fn place(mut g: GameState, slot: u32, row: u32, col: u32) -> u32 {
+    zero_last(mut g)
+    if slot >= RACK_SLOTS {
+        return 0
+    }
+    let id = g.rack_ids[slot].to_u32()
+    if id == 0 || id > NUM_SHAPES {
+        return 0
+    }
+    let color = g.rack_colors[slot].to_u32()
+    if color == 0 || color > 8 {
+        return 0
+    }
+    let mask = SHAPES[id - 1]
+    if !shape_fits_at(g, mask, row, col) {
+        return 0
+    }
+
+    // Apply the piece.
+    let min_dx = shape_min_dx(mask)
+    let min_dy = shape_min_dy(mask)
+    for dy: u32 in 0..3 {
+        for dx: u32 in 0..3 {
+            let bit = dy * 3 + dx
+            if ((mask >> bit) & 1) != 0 {
+                let r = row + (dy - min_dy)
+                let c = col + (dx - min_dx)
+                g.board[r * BOARD_W + c] = color.to_u8()
+            }
+        }
+    }
+    let placed = popcount(mask)
+
+    // Find completed units.
+    let rows_mask: u32 = 0
+    for r: u32 in 0..BOARD_H {
+        let full = true
+        for c: u32 in 0..BOARD_W {
+            if g.board[r * BOARD_W + c] == 0 {
+                full = false
+            }
+        }
+        if full {
+            rows_mask |= 1 << r
+        }
+    }
+    let cols_mask: u32 = 0
+    for c: u32 in 0..BOARD_W {
+        let full = true
+        for r: u32 in 0..BOARD_H {
+            if g.board[r * BOARD_W + c] == 0 {
+                full = false
+            }
+        }
+        if full {
+            cols_mask |= 1 << c
+        }
+    }
+    let boxes_mask: u32 = 0
+    for br: u32 in 0..3 {
+        for bc: u32 in 0..3 {
+            let full = true
+            for dr: u32 in 0..3 {
+                for dc: u32 in 0..3 {
+                    let idx = (br * 3 + dr) * BOARD_W + (bc * 3 + dc)
+                    if g.board[idx] == 0 {
+                        full = false
+                    }
+                }
+            }
+            if full {
+                boxes_mask |= 1 << (br * 3 + bc)
+            }
+        }
+    }
+
+    let units = popcount(rows_mask) + popcount(cols_mask) + popcount(boxes_mask)
+
+    // Clear the union of all completed units; record each unique cell once.
+    let cleared: u32 = 0
+    for r: u32 in 0..BOARD_H {
+        for c: u32 in 0..BOARD_W {
+            let row_hit = ((rows_mask >> r) & 1) != 0
+            let col_hit = ((cols_mask >> c) & 1) != 0
+            let box_idx = (r / 3) * 3 + (c / 3)
+            let box_hit = ((boxes_mask >> box_idx) & 1) != 0
+            if row_hit || col_hit || box_hit {
+                let idx = r * BOARD_W + c
+                g.board[idx] = 0
+                if cleared < BOARD_CELLS {
+                    g.last_cleared_cells[cleared] = idx.to_u8()
+                }
+                cleared += 1
+            }
+        }
+    }
+
+    // Scoring.
+    if units > 0 {
+        g.streak += 1
+    } else {
+        g.streak = 0
+    }
+    let place_bonus = placed
+    let cell_bonus = cleared * 10
+    let line_bonus = units * 100
+    let combo_bonus = if units >= 2 { 50 * units * (units - 1) } else { 0 }
+    let streak_bonus = if g.streak >= 2 { 100 * (g.streak - 1) } else { 0 }
+    let gain = place_bonus + cell_bonus + line_bonus + combo_bonus + streak_bonus
+
+    g.score += gain
+    g.moves += 1
+    g.total_units += units
+    if units > g.best_combo {
+        g.best_combo = units
+    }
+    if g.streak > g.best_streak {
+        g.best_streak = g.streak
+    }
+
+    g.last_gain = gain
+    g.last_place_bonus = place_bonus
+    g.last_cell_bonus = cell_bonus
+    g.last_line_bonus = line_bonus
+    g.last_combo_bonus = combo_bonus
+    g.last_streak_bonus = streak_bonus
+    g.last_units = units
+    g.last_streak = g.streak
+    g.last_cleared_count = cleared
+    g.last_rows_mask = rows_mask
+    g.last_cols_mask = cols_mask
+    g.last_boxes_mask = boxes_mask
+    g.last_placed_count = placed
+    g.last_slot = slot
+    g.last_row = row
+    g.last_col = col
+
+    // Consume the slot; refill when the rack is empty.
+    g.rack_ids[slot] = 0
+    g.rack_colors[slot] = 0
+    if g.rack_ids[0] == 0 && g.rack_ids[1] == 0 && g.rack_ids[2] == 0 {
+        refill_rack(mut g)
+        g.last_refilled = 1
+    }
+
+    let ended = if rack_has_move(g) { 0 } else { 1 }
+    g.game_over = ended
+    g.last_game_over = ended
+    1
+}
+
+// ---------------------------------------------------------------------------
+// Exports: board & rack getters
+// ---------------------------------------------------------------------------
+
+@export("cazh_blocks_cell")
+pub fn cell(g: GameState, row: u32, col: u32) -> u32 {
+    if row >= BOARD_H || col >= BOARD_W {
+        return 0
+    }
+    g.board[row * BOARD_W + col].to_u32()
+}
+
+@export("cazh_blocks_piece_mask")
+pub fn piece_mask(g: GameState, slot: u32) -> u32 {
+    if slot >= RACK_SLOTS {
+        return 0
+    }
+    rack_mask(g, slot)
+}
+
+@export("cazh_blocks_piece_color")
+pub fn piece_color(g: GameState, slot: u32) -> u32 {
+    if slot >= RACK_SLOTS {
+        return 0
+    }
+    g.rack_colors[slot].to_u32()
+}
+
+@export("cazh_blocks_any_move")
+pub fn any_move(g: GameState) -> u32 {
+    if rack_has_move(g) { 1 } else { 0 }
+}
+
+@export("cazh_blocks_game_over")
+pub fn game_over(g: GameState) -> u32 {
+    if rack_has_move(g) { 0 } else { 1 }
+}
+
+// ---------------------------------------------------------------------------
+// Exports: totals
+// ---------------------------------------------------------------------------
+
+@export("cazh_blocks_score")
+pub fn score(g: GameState) -> u32 { g.score }
+
+@export("cazh_blocks_streak")
+pub fn streak(g: GameState) -> u32 { g.streak }
+
+@export("cazh_blocks_best_streak")
+pub fn best_streak(g: GameState) -> u32 { g.best_streak }
+
+@export("cazh_blocks_moves")
+pub fn moves(g: GameState) -> u32 { g.moves }
+
+@export("cazh_blocks_total_units")
+pub fn total_units(g: GameState) -> u32 { g.total_units }
+
+@export("cazh_blocks_best_combo")
+pub fn best_combo(g: GameState) -> u32 { g.best_combo }
+
+// ---------------------------------------------------------------------------
+// Exports: last-event getters
+// ---------------------------------------------------------------------------
+
+@export("cazh_blocks_last_gain")
+pub fn last_gain(g: GameState) -> u32 { g.last_gain }
+
+@export("cazh_blocks_last_place_bonus")
+pub fn last_place_bonus(g: GameState) -> u32 { g.last_place_bonus }
+
+@export("cazh_blocks_last_cell_bonus")
+pub fn last_cell_bonus(g: GameState) -> u32 { g.last_cell_bonus }
+
+@export("cazh_blocks_last_line_bonus")
+pub fn last_line_bonus(g: GameState) -> u32 { g.last_line_bonus }
+
+@export("cazh_blocks_last_combo_bonus")
+pub fn last_combo_bonus(g: GameState) -> u32 { g.last_combo_bonus }
+
+@export("cazh_blocks_last_streak_bonus")
+pub fn last_streak_bonus(g: GameState) -> u32 { g.last_streak_bonus }
+
+@export("cazh_blocks_last_units")
+pub fn last_units(g: GameState) -> u32 { g.last_units }
+
+@export("cazh_blocks_last_streak")
+pub fn last_streak(g: GameState) -> u32 { g.last_streak }
+
+@export("cazh_blocks_last_cleared_count")
+pub fn last_cleared_count(g: GameState) -> u32 { g.last_cleared_count }
+
+@export("cazh_blocks_last_cleared_cell")
+pub fn last_cleared_cell(g: GameState, index: u32) -> u32 {
+    if index >= BOARD_CELLS || index >= g.last_cleared_count {
+        return 255
+    }
+    g.last_cleared_cells[index].to_u32()
+}
+
+@export("cazh_blocks_last_rows_mask")
+pub fn last_rows_mask(g: GameState) -> u32 { g.last_rows_mask }
+
+@export("cazh_blocks_last_cols_mask")
+pub fn last_cols_mask(g: GameState) -> u32 { g.last_cols_mask }
+
+@export("cazh_blocks_last_boxes_mask")
+pub fn last_boxes_mask(g: GameState) -> u32 { g.last_boxes_mask }
+
+@export("cazh_blocks_last_placed_count")
+pub fn last_placed_count(g: GameState) -> u32 { g.last_placed_count }
+
+@export("cazh_blocks_last_refilled")
+pub fn last_refilled(g: GameState) -> u32 { g.last_refilled }
+
+@export("cazh_blocks_last_game_over")
+pub fn last_game_over(g: GameState) -> u32 { g.last_game_over }
+
+// Binary entry required by the package manifest; the engine is used through the exports above.
+pub fn main() {}

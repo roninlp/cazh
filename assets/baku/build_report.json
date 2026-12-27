@@ -1,0 +1,203 @@
+{
+  "tile": {
+    "object": "Tile",
+    "triangles": 1368,
+    "vertices": 686,
+    "polygons": 720,
+    "bounds_blender_zup": {
+      "min": [
+        -0.3,
+        -0.3,
+        0
+      ],
+      "max": [
+        0.3,
+        0.3,
+        0.38
+      ]
+    },
+    "materials": [
+      "TileWhite"
+    ]
+  },
+  "board": {
+    "object": "BoardBase",
+    "triangles": 12552,
+    "vertices": 6450,
+    "polygons": 7992,
+    "bounds_blender_zup": {
+      "min": [
+        -3.42,
+        -3.42,
+        -0.4
+      ],
+      "max": [
+        3.42,
+        3.42,
+        0.044
+      ]
+    },
+    "materials": [
+      "BoardAubergine",
+      "BoardRecess",
+      "BoardPad",
+      "BoardBrass"
+    ]
+  },
+  "shard": {
+    "object": "Shard",
+    "triangles": 212,
+    "vertices": 108,
+    "polygons": 111,
+    "bounds_blender_zup": {
+      "min": [
+        -0.1175,
+        -0.063,
+        -0.0635
+      ],
+      "max": [
+        0.1175,
+        0.063,
+        0.0635
+      ]
+    },
+    "materials": [
+      "ShardWhite"
+    ]
+  },
+  "shard_alt": {
+    "object": "ShardAlt",
+    "triangles": 144,
+    "vertices": 74,
+    "polygons": 74,
+    "bounds_blender_zup": {
+      "min": [
+        -0.0912,
+        -0.0834,
+        -0.0603
+      ],
+      "max": [
+        0.0912,
+        0.0834,
+        0.0603
+      ]
+    },
+    "materials": [
+      "ShardWhite"
+    ]
+  },
+  "geo_signed_volume": {
+    "tile": 0.124605,
+    "board": 18.9698
+  },
+  "geo_tris_build": {
+    "tile": 1368,
+    "board": 12552
+  },
+  "exports": {
+    "board_base": {
+      "bounds_yup": {
+        "max": [
+          3.4200000762939453,
+          0.04399999976158142,
+          3.4200000762939453
+        ],
+        "min": [
+          -3.4200000762939453,
+          -0.4000000059604645,
+          -3.4200000762939453
+        ],
+        "size": [
+          6.840000152587891,
+          0.4440000057220459,
+          6.840000152587891
+        ]
+      },
+      "bytes": 643136,
+      "degenerate_tris": 0,
+      "non_manifold_edges": 0,
+      "objects": 1,
+      "path": "/home/ronin/Projects/cazh/public/models/board_base.glb",
+      "triangles": 12552,
+      "vertices": 11730
+    },
+    "tile": {
+      "bounds_yup": {
+        "max": [
+          0.2999953627586365,
+          0.3799999952316284,
+          0.2999953627586365
+        ],
+        "min": [
+          -0.2999953627586365,
+          0,
+          -0.2999953627586365
+        ],
+        "size": [
+          0.599990725517273,
+          0.3799999952316284,
+          0.599990725517273
+        ]
+      },
+      "bytes": 47848,
+      "degenerate_tris": 0,
+      "non_manifold_edges": 0,
+      "objects": 1,
+      "path": "/home/ronin/Projects/cazh/public/models/tile.glb",
+      "triangles": 1368,
+      "vertices": 794
+    },
+    "shard": {
+      "bounds_yup": {
+        "max": [
+          0.11751978099346161,
+          0.06347106397151947,
+          0.06301232427358627
+        ],
+        "min": [
+          -0.11751978099346161,
+          -0.06347106397151947,
+          -0.06301232427358627
+        ],
+        "size": [
+          0.23503956198692322,
+          0.12694212794303894,
+          0.12602464854717255
+        ]
+      },
+      "bytes": 8968,
+      "degenerate_tris": 0,
+      "non_manifold_edges": 0,
+      "objects": 1,
+      "path": "/home/ronin/Projects/cazh/public/models/shard.glb",
+      "triangles": 212,
+      "vertices": 128
+    },
+    "shard_alt": {
+      "bounds_yup": {
+        "max": [
+          0.09122005105018616,
+          0.06032301485538483,
+          0.08337241411209106
+        ],
+        "min": [
+          -0.09122005105018616,
+          -0.06032301485538483,
+          -0.08337241411209106
+        ],
+        "size": [
+          0.18244010210037231,
+          0.12064602971076965,
+          0.16674482822418213
+        ]
+      },
+      "bytes": 6832,
+      "degenerate_tris": 0,
+      "non_manifold_edges": 0,
+      "objects": 1,
+      "path": "/home/ronin/Projects/cazh/public/models/shard_alt.glb",
+      "triangles": 144,
+      "vertices": 92
+    }
+  }
+}

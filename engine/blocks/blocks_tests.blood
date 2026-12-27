@@ -1,0 +1,1076 @@
+namespace blocks
+
+priv fn blank_state() -> GameState {
+    GameState {
+        board: [0; 81],
+        rack_ids: [0; 3],
+        rack_colors: [0; 3],
+        rng: 1,
+        score: 0,
+        streak: 0,
+        best_streak: 0,
+        moves: 0,
+        total_units: 0,
+        best_combo: 0,
+        game_over: 0,
+        last_gain: 0,
+        last_place_bonus: 0,
+        last_cell_bonus: 0,
+        last_line_bonus: 0,
+        last_combo_bonus: 0,
+        last_streak_bonus: 0,
+        last_units: 0,
+        last_streak: 0,
+        last_cleared_count: 0,
+        last_cleared_cells: [0; 81],
+        last_rows_mask: 0,
+        last_cols_mask: 0,
+        last_boxes_mask: 0,
+        last_placed_count: 0,
+        last_refilled: 0,
+        last_game_over: 0,
+        last_slot: 0,
+        last_row: 0,
+        last_col: 0,
+    }
+}
+
+priv fn clear_board(mut g: GameState) {
+    for i: u32 in 0..81 {
+        g.board[i] = 0
+    }
+}
+
+// shape_id is zero-based (0 = dot, 1 = horizontal domino, ... , 33 = 3x3 square).
+priv fn set_rack(mut g: GameState, slot: u32, shape_id: u32, color: u8) {
+    g.rack_ids[slot] = (shape_id + 1).to_u8()
+    g.rack_colors[slot] = color
+}
+
+priv fn dot_state() -> GameState {
+    let g = blank_state()
+    set_rack(mut g, 0, 0, 4)
+    set_rack(mut g, 1, 0, 5)
+    set_rack(mut g, 2, 0, 6)
+    g
+}
+
+priv fn check_last_zero(g: GameState) {
+    assert g.last_gain == 0
+    assert g.last_place_bonus == 0
+    assert g.last_cell_bonus == 0
+    assert g.last_line_bonus == 0
+    assert g.last_combo_bonus == 0
+    assert g.last_streak_bonus == 0
+    assert g.last_units == 0
+    assert g.last_streak == 0
+    assert g.last_cleared_count == 0
+    assert g.last_rows_mask == 0
+    assert g.last_cols_mask == 0
+    assert g.last_boxes_mask == 0
+    assert g.last_placed_count == 0
+    assert g.last_refilled == 0
+    assert g.last_game_over == 0
+    assert g.last_slot == 0
+    assert g.last_row == 0
+    assert g.last_col == 0
+    for i: u32 in 0..81 {
+        assert g.last_cleared_cells[i] == 0
+    }
+}
+
+priv fn test_popcount(x: u32) -> u32 {
+    let v = x
+    let count: u32 = 0
+    while v != 0 {
+        count += v & 1
+        v >>= 1
+    }
+    count
+}
+
+// Pure test-side fit check reading state directly (helpers cannot call exported functions).
+priv fn test_fits_state(g: GameState, slot: u32, row: u32, col: u32) -> bool {
+    if slot >= 3 || row >= 9 || col >= 9 {
+        return false
+    }
+    let id = g.rack_ids[slot].to_u32()
+    if id == 0 || id > NUM_SHAPES {
+        return false
+    }
+    let m = SHAPES[id - 1]
+    let min_dx: u32 = 3
+    let min_dy: u32 = 3
+    let max_dx: u32 = 0
+    let max_dy: u32 = 0
+    for dy: u32 in 0..3 {
+        for dx: u32 in 0..3 {
+            if ((m >> (dy * 3 + dx)) & 1) != 0 {
+                if dx < min_dx { min_dx = dx }
+                if dx > max_dx { max_dx = dx }
+                if dy < min_dy { min_dy = dy }
+                if dy > max_dy { max_dy = dy }
+            }
+        }
+    }
+    let w = max_dx - min_dx + 1
+    let h = max_dy - min_dy + 1
+    if row + h > 9 || col + w > 9 {
+        return false
+    }
+    for dy: u32 in 0..3 {
+        for dx: u32 in 0..3 {
+            if ((m >> (dy * 3 + dx)) & 1) != 0 {
+                let r = row + dy - min_dy
+                let c = col + dx - min_dx
+                if g.board[r * 9 + c] != 0 {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+// Returns row * 9 + col for the first fitting anchor, or 0xffffffff if none.
+priv fn choose_first_fit(g: GameState, slot: u32) -> u32 {
+    for r: u32 in 0..9 {
+        for c: u32 in 0..9 {
+            if test_fits_state(g, slot, r, c) {
+                return r * 9 + c
+            }
+        }
+    }
+    0xffffffff
+}
+
+@overflow(wrap)
+priv fn test_next(mut s: u32) -> u32 {
+    let x = s
+    x ^= x << 13
+    x ^= x >> 17
+    x ^= x << 5
+    if x == 0 {
+        s = 0x1234567
+    } else {
+        s = x
+    }
+    s
+}
+
+// Returns slot * 100 + row * 10 + col for a pseudo-random fitting move, or 0xffffffff.
+priv fn choose_random_move(g: GameState, mut ts: u32) -> u32 {
+    let start_slot = test_next(mut ts) % 3
+    let start_cell = test_next(mut ts) % 81
+    for si: u32 in 0..3 {
+        let slot = (start_slot + si) % 3
+        for k: u32 in 0..81 {
+            let idx = (start_cell + k) % 81
+            let r = idx / 9
+            let c = idx % 9
+            if test_fits_state(g, slot, r, c) {
+                return slot * 100 + r * 10 + c
+            }
+        }
+    }
+    0xffffffff
+}
+
+// ---------------------------------------------------------------------------
+// 1. Reset
+// ---------------------------------------------------------------------------
+
+test "reset yields empty board, valid rack and zeroed stats" {
+    let g = blank_state()
+    reset(mut g, 12345, 67890)
+    for r: u32 in 0..9 {
+        for c: u32 in 0..9 {
+            assert cell(g, r, c) == 0
+        }
+    }
+    for slot: u32 in 0..3 {
+        let m = piece_mask(g, slot)
+        let color = piece_color(g, slot)
+        assert m != 0
+        assert m <= 511
+        assert color >= 1
+        assert color <= 8
+    }
+    assert score(g) == 0
+    assert streak(g) == 0
+    assert best_streak(g) == 0
+    assert moves(g) == 0
+    assert total_units(g) == 0
+    assert best_combo(g) == 0
+    assert any_move(g) == 1
+    assert game_over(g) == 0
+    check_last_zero(g)
+    assert g.rng != 0
+}
+
+test "reset is deterministic for the same seed and varies across seeds" {
+    let a = blank_state()
+    reset(mut a, 111, 222)
+    let b = blank_state()
+    reset(mut b, 111, 222)
+    for slot: u32 in 0..3 {
+        assert piece_mask(a, slot) == piece_mask(b, slot)
+        assert piece_color(a, slot) == piece_color(b, slot)
+    }
+    assert a.rng == b.rng
+
+    // Resetting the same state twice with the same seed yields the same rack.
+    let g = blank_state()
+    reset(mut g, 111, 222)
+    let m0 = piece_mask(g, 0)
+    let m1 = piece_mask(g, 1)
+    let m2 = piece_mask(g, 2)
+    let c0 = piece_color(g, 0)
+    let c1 = piece_color(g, 1)
+    let c2 = piece_color(g, 2)
+    reset(mut g, 111, 222)
+    assert piece_mask(g, 0) == m0 && piece_color(g, 0) == c0
+    assert piece_mask(g, 1) == m1 && piece_color(g, 1) == c1
+    assert piece_mask(g, 2) == m2 && piece_color(g, 2) == c2
+
+    let varied = false
+    for s: u32 in 1..9 {
+        reset(mut g, s * 7919, s * 104729)
+        if piece_mask(g, 0) != piece_mask(a, 0) || piece_color(g, 0) != piece_color(a, 0)
+            || piece_mask(g, 1) != piece_mask(a, 1) || piece_color(g, 1) != piece_color(a, 1)
+            || piece_mask(g, 2) != piece_mask(a, 2) || piece_color(g, 2) != piece_color(a, 2) {
+            varied = true
+        }
+    }
+    assert varied
+}
+
+test "shape table is normalized, bounded and weighted" {
+    assert NUM_SHAPES >= 24
+    assert NUM_SHAPES <= 34
+    assert SHAPES.len() == NUM_SHAPES.to_u64()
+    assert WEIGHTS.len() == NUM_SHAPES.to_u64()
+    let weight_sum: u32 = 0
+    let has_dot = false
+    let has_square2 = false
+    let has_square3 = false
+    let has_rect23 = false
+    for sid: u32 in 0..NUM_SHAPES {
+        let m = SHAPES[sid]
+        assert m != 0
+        assert m <= 511
+        assert WEIGHTS[sid] > 0
+        weight_sum += WEIGHTS[sid]
+        assert shape_min_dx(m) == 0
+        assert shape_min_dy(m) == 0
+        assert shape_width(m) <= 3
+        assert shape_height(m) <= 3
+        let size = test_popcount(m)
+        assert size >= 1 && size <= 9
+        if m == 1 { has_dot = true }
+        if m == 27 { has_square2 = true }
+        if m == 511 { has_square3 = true }
+        if m == 219 || m == 63 { has_rect23 = true }
+    }
+    assert weight_sum == TOTAL_WEIGHT
+    assert has_dot && has_square2 && has_square3 && has_rect23
+}
+
+// ---------------------------------------------------------------------------
+// 2. Placement and invalid placements
+// ---------------------------------------------------------------------------
+
+test "valid single placement updates board, score and last event" {
+    let g = blank_state()
+    set_rack(mut g, 0, 0, 5)
+    set_rack(mut g, 1, 1, 6)
+    set_rack(mut g, 2, 2, 7)
+
+    assert place(mut g, 0, 4, 4) == 1
+    assert cell(g, 4, 4) == 5
+    assert score(g) == 1
+    assert moves(g) == 1
+    assert streak(g) == 0
+    assert last_gain(g) == 1
+    assert last_place_bonus(g) == 1
+    assert last_cell_bonus(g) == 0
+    assert last_line_bonus(g) == 0
+    assert last_combo_bonus(g) == 0
+    assert last_streak_bonus(g) == 0
+    assert last_units(g) == 0
+    assert last_streak(g) == 0
+    assert last_cleared_count(g) == 0
+    assert last_placed_count(g) == 1
+    assert last_rows_mask(g) == 0
+    assert last_cols_mask(g) == 0
+    assert last_boxes_mask(g) == 0
+    assert g.last_slot == 0
+    assert g.last_row == 4
+    assert g.last_col == 4
+    assert last_refilled(g) == 0
+    assert last_game_over(g) == 0
+    assert last_cleared_cell(g, 0) == 255
+    assert piece_mask(g, 0) == 0
+    assert piece_color(g, 0) == 0
+    assert piece_mask(g, 1) == 3
+    assert piece_mask(g, 2) == 9
+    assert best_streak(g) == 0
+    assert total_units(g) == 0
+    assert best_combo(g) == 0
+
+    // Second placement: horizontal domino, no clear, +2.
+    assert place(mut g, 1, 6, 6) == 1
+    assert cell(g, 6, 6) == 6
+    assert cell(g, 6, 7) == 6
+    assert cell(g, 6, 8) == 0
+    assert score(g) == 3
+    assert moves(g) == 2
+    assert last_gain(g) == 2
+    assert last_place_bonus(g) == 2
+    assert last_placed_count(g) == 2
+    assert last_units(g) == 0
+    assert g.last_slot == 1
+    assert g.last_row == 6
+    assert g.last_col == 6
+    assert last_refilled(g) == 0
+    assert piece_mask(g, 1) == 0
+    assert piece_color(g, 1) == 0
+    assert piece_mask(g, 2) == 9
+}
+
+test "invalid placements leave state intact and zero last-event fields" {
+    let g = blank_state()
+    set_rack(mut g, 0, 0, 2)
+    set_rack(mut g, 1, 0, 3)
+    set_rack(mut g, 2, 2, 4) // vertical 3-bar
+
+    // Populate last-event fields first.
+    assert place(mut g, 0, 4, 4) == 1
+    assert last_gain(g) == 1
+
+    let before_board: [u8; 81] = g.board
+    let before_score = score(g)
+    let before_moves = moves(g)
+    let before_streak = streak(g)
+    let before_rng = g.rng
+    let before_m0 = piece_mask(g, 0)
+    let before_c0 = piece_color(g, 0)
+    let before_m1 = piece_mask(g, 1)
+    let before_c1 = piece_color(g, 1)
+    let before_m2 = piece_mask(g, 2)
+    let before_c2 = piece_color(g, 2)
+
+    // Empty slot.
+    assert place(mut g, 0, 0, 0) == 0
+    assert score(g) == before_score && moves(g) == before_moves
+    assert streak(g) == before_streak && g.rng == before_rng
+    for i: u32 in 0..81 { assert g.board[i] == before_board[i] }
+    assert piece_mask(g, 0) == before_m0 && piece_color(g, 0) == before_c0
+    assert piece_mask(g, 1) == before_m1 && piece_color(g, 1) == before_c1
+    assert piece_mask(g, 2) == before_m2 && piece_color(g, 2) == before_c2
+    check_last_zero(g)
+    assert last_cleared_cell(g, 0) == 255
+    assert last_cleared_cell(g, 81) == 255
+
+    // Occupied cell (4,4) already holds the dot.
+    assert place(mut g, 1, 4, 4) == 0
+    assert score(g) == before_score && moves(g) == before_moves
+    assert g.rng == before_rng
+    for i: u32 in 0..81 { assert g.board[i] == before_board[i] }
+    assert piece_mask(g, 1) == before_m1 && piece_color(g, 1) == before_c1
+    check_last_zero(g)
+
+    // Out of bounds: row 8 is too low for a vertical 3-bar (needs rows 8,9,10).
+    assert place(mut g, 2, 8, 0) == 0
+    assert score(g) == before_score && moves(g) == before_moves
+    assert g.rng == before_rng
+    for i: u32 in 0..81 { assert g.board[i] == before_board[i] }
+    assert piece_mask(g, 2) == before_m2 && piece_color(g, 2) == before_c2
+    check_last_zero(g)
+
+    // Out of bounds: col 9 and huge unsigned arguments.
+    assert place(mut g, 2, 0, 9) == 0
+    check_last_zero(g)
+    assert place(mut g, 2, 0xffffffff, 0) == 0
+    check_last_zero(g)
+    assert place(mut g, 2, 0, 0xffffffff) == 0
+    check_last_zero(g)
+    assert place(mut g, 2, 100, 100) == 0
+    assert score(g) == before_score && moves(g) == before_moves && g.rng == before_rng
+    for i: u32 in 0..81 { assert g.board[i] == before_board[i] }
+    check_last_zero(g)
+
+    // Invalid slots.
+    assert place(mut g, 3, 0, 0) == 0
+    check_last_zero(g)
+    assert place(mut g, 99, 0, 0) == 0
+    check_last_zero(g)
+    assert place(mut g, 0xffffffff, 0, 0) == 0
+    assert score(g) == before_score && moves(g) == before_moves && g.rng == before_rng
+    for i: u32 in 0..81 { assert g.board[i] == before_board[i] }
+    check_last_zero(g)
+
+    // State is still usable: slot 1 dot can be placed at (0,0).
+    assert place(mut g, 1, 0, 0) == 1
+    assert cell(g, 0, 0) == 3
+    assert score(g) == before_score + 1
+}
+
+// ---------------------------------------------------------------------------
+// 3. Row, column and box clears
+// ---------------------------------------------------------------------------
+
+test "row clears clear exactly 9 cells, set masks and pay 191" {
+    for r: u32 in 0..9 {
+        let g = dot_state()
+        for c: u32 in 0..9 {
+            if c != 8 {
+                g.board[r * 9 + c] = 2
+            }
+        }
+        assert place(mut g, 0, r, 8) == 1
+        assert score(g) == 191
+        assert last_gain(g) == 191
+        assert last_place_bonus(g) == 1
+        assert last_cell_bonus(g) == 90
+        assert last_line_bonus(g) == 100
+        assert last_combo_bonus(g) == 0
+        assert last_streak_bonus(g) == 0
+        assert last_units(g) == 1
+        assert last_cleared_count(g) == 9
+        assert last_rows_mask(g) == (1 << r)
+        assert last_cols_mask(g) == 0
+        assert last_boxes_mask(g) == 0
+        assert last_streak(g) == 1
+        assert streak(g) == 1
+        assert best_streak(g) == 1
+        assert total_units(g) == 1
+        assert best_combo(g) == 1
+        assert moves(g) == 1
+        for c: u32 in 0..9 {
+            assert cell(g, r, c) == 0
+            assert last_cleared_cell(g, c) == r * 9 + c
+        }
+        assert last_cleared_cell(g, 9) == 255
+        // The rest of the board stayed empty.
+        for rr: u32 in 0..9 {
+            if rr != r {
+                for cc: u32 in 0..9 {
+                    assert cell(g, rr, cc) == 0
+                }
+            }
+        }
+    }
+}
+
+test "column clears clear exactly 9 cells, set masks and pay 191" {
+    for c: u32 in 0..9 {
+        let g = dot_state()
+        for r: u32 in 0..8 {
+            g.board[r * 9 + c] = 3
+        }
+        assert place(mut g, 0, 8, c) == 1
+        assert score(g) == 191
+        assert last_gain(g) == 191
+        assert last_place_bonus(g) == 1
+        assert last_cell_bonus(g) == 90
+        assert last_line_bonus(g) == 100
+        assert last_combo_bonus(g) == 0
+        assert last_streak_bonus(g) == 0
+        assert last_units(g) == 1
+        assert last_cleared_count(g) == 9
+        assert last_rows_mask(g) == 0
+        assert last_cols_mask(g) == (1 << c)
+        assert last_boxes_mask(g) == 0
+        assert last_streak(g) == 1
+        for r: u32 in 0..9 {
+            assert cell(g, r, c) == 0
+            assert last_cleared_cell(g, r) == r * 9 + c
+        }
+        assert last_cleared_cell(g, 9) == 255
+        for rr: u32 in 0..9 {
+            for cc: u32 in 0..9 {
+                if cc != c {
+                    assert cell(g, rr, cc) == 0
+                }
+            }
+        }
+    }
+}
+
+test "box clears clear exactly 9 cells, set masks and pay 191" {
+    for br: u32 in 0..3 {
+        for bc: u32 in 0..3 {
+            let g = dot_state()
+            for dr: u32 in 0..3 {
+                for dc: u32 in 0..3 {
+                    if dr != 0 || dc != 0 {
+                        g.board[(br * 3 + dr) * 9 + (bc * 3 + dc)] = 4
+                    }
+                }
+            }
+            assert place(mut g, 0, br * 3, bc * 3) == 1
+            assert score(g) == 191
+            assert last_gain(g) == 191
+            assert last_place_bonus(g) == 1
+            assert last_cell_bonus(g) == 90
+            assert last_line_bonus(g) == 100
+            assert last_combo_bonus(g) == 0
+            assert last_streak_bonus(g) == 0
+            assert last_units(g) == 1
+            assert last_cleared_count(g) == 9
+            assert last_rows_mask(g) == 0
+            assert last_cols_mask(g) == 0
+            assert last_boxes_mask(g) == (1 << (br * 3 + bc))
+            assert last_streak(g) == 1
+            for dr: u32 in 0..3 {
+                for dc: u32 in 0..3 {
+                    assert cell(g, br * 3 + dr, bc * 3 + dc) == 0
+                }
+            }
+            for rr: u32 in 0..9 {
+                for cc: u32 in 0..9 {
+                    if rr / 3 != br || cc / 3 != bc {
+                        assert cell(g, rr, cc) == 0
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Combos and overlapping clears
+// ---------------------------------------------------------------------------
+
+test "row plus column combo at intersection pays 471 and clears 17 unique cells" {
+    let g = dot_state()
+    for c: u32 in 1..9 {
+        g.board[c] = 2
+    }
+    for r: u32 in 1..9 {
+        g.board[r * 9] = 3
+    }
+    assert place(mut g, 0, 0, 0) == 1
+    assert last_units(g) == 2
+    assert last_cleared_count(g) == 17
+    assert last_rows_mask(g) == 1
+    assert last_cols_mask(g) == 1
+    assert last_boxes_mask(g) == 0
+    assert last_place_bonus(g) == 1
+    assert last_cell_bonus(g) == 170
+    assert last_line_bonus(g) == 200
+    assert last_combo_bonus(g) == 100
+    assert last_streak_bonus(g) == 0
+    assert last_gain(g) == 471
+    assert score(g) == 471
+    assert streak(g) == 1
+    assert last_streak(g) == 1
+    assert total_units(g) == 2
+    assert best_combo(g) == 2
+    assert best_streak(g) == 1
+
+    let seen: [u8; 81] = [0; 81]
+    for i: u32 in 0..17 {
+        let idx = last_cleared_cell(g, i)
+        assert idx < 81
+        assert seen[idx] == 0
+        seen[idx] = 1
+        assert cell(g, idx / 9, idx % 9) == 0
+    }
+    assert last_cleared_cell(g, 17) == 255
+    for c: u32 in 0..9 {
+        assert seen[c] == 1
+        assert cell(g, 0, c) == 0
+    }
+    for r: u32 in 0..9 {
+        assert seen[r * 9] == 1
+        assert cell(g, r, 0) == 0
+    }
+}
+
+test "triple row+column+box overlap counts cells once and pays 811" {
+    let g = dot_state()
+    // Fill the top-left box except (0,0).
+    for dr: u32 in 0..3 {
+        for dc: u32 in 0..3 {
+            if dr != 0 || dc != 0 {
+                g.board[dr * 9 + dc] = 2
+            }
+        }
+    }
+    // Fill the rest of row 0 and column 0 except (0,0).
+    for c: u32 in 3..9 {
+        g.board[c] = 3
+    }
+    for r: u32 in 3..9 {
+        g.board[r * 9] = 4
+    }
+    assert place(mut g, 0, 0, 0) == 1
+    assert last_units(g) == 3
+    assert last_cleared_count(g) == 21
+    assert last_rows_mask(g) == 1
+    assert last_cols_mask(g) == 1
+    assert last_boxes_mask(g) == 1
+    assert last_place_bonus(g) == 1
+    assert last_cell_bonus(g) == 210
+    assert last_line_bonus(g) == 300
+    assert last_combo_bonus(g) == 300
+    assert last_streak_bonus(g) == 0
+    assert last_gain(g) == 811
+    assert score(g) == 811
+    assert total_units(g) == 3
+    assert best_combo(g) == 3
+    assert streak(g) == 1
+
+    let seen: [u8; 81] = [0; 81]
+    for i: u32 in 0..21 {
+        let idx = last_cleared_cell(g, i)
+        assert idx < 81
+        assert seen[idx] == 0
+        seen[idx] = 1
+        assert cell(g, idx / 9, idx % 9) == 0
+    }
+    assert last_cleared_cell(g, 21) == 255
+    // Row 0 and column 0 are cleared; a cell outside both such as (1,3) stays untouched.
+    for c: u32 in 0..9 {
+        assert cell(g, 0, c) == 0
+    }
+    for r: u32 in 0..9 {
+        assert cell(g, r, 0) == 0
+    }
+    for dr: u32 in 0..3 {
+        for dc: u32 in 0..3 {
+            assert seen[dr * 9 + dc] == 1
+        }
+    }
+    assert cell(g, 1, 4) == 0
+}
+
+// ---------------------------------------------------------------------------
+// 5. Streak
+// ---------------------------------------------------------------------------
+
+test "streak builds on consecutive clears, resets on a non-clear and retains best" {
+    let g = blank_state()
+    set_rack(mut g, 0, 0, 1) // dot
+    set_rack(mut g, 1, 1, 2) // horizontal domino
+    set_rack(mut g, 2, 0, 3) // dot
+
+    // Row 0 needs only (0,8).
+    for c: u32 in 0..8 {
+        g.board[c] = 4
+    }
+    // Row 1 needs (1,7) and (1,8) for a horizontal domino.
+    for c: u32 in 0..7 {
+        g.board[9 + c] = 5
+    }
+
+    // First clear: dot completes row 0 => 191.
+    assert place(mut g, 0, 0, 8) == 1
+    assert last_gain(g) == 191
+    assert last_units(g) == 1
+    assert last_streak(g) == 1
+    assert last_streak_bonus(g) == 0
+    assert streak(g) == 1
+    assert best_streak(g) == 1
+    assert total_units(g) == 1
+
+    // Second consecutive clear: 2-cell domino completes row 1 => 2 + 90 + 100 + 0 + 100 = 292.
+    assert place(mut g, 1, 1, 7) == 1
+    assert last_placed_count(g) == 2
+    assert last_cleared_count(g) == 9
+    assert last_units(g) == 1
+    assert last_place_bonus(g) == 2
+    assert last_cell_bonus(g) == 90
+    assert last_line_bonus(g) == 100
+    assert last_combo_bonus(g) == 0
+    assert last_streak_bonus(g) == 100
+    assert last_gain(g) == 292
+    assert last_streak(g) == 2
+    assert streak(g) == 2
+    assert best_streak(g) == 2
+    assert score(g) == 483
+    assert total_units(g) == 2
+
+    // Non-clearing placement resets streak, pays only the placement bonus.
+    assert place(mut g, 2, 5, 5) == 1
+    assert last_gain(g) == 1
+    assert last_units(g) == 0
+    assert last_streak(g) == 0
+    assert last_streak_bonus(g) == 0
+    assert streak(g) == 0
+    assert best_streak(g) == 2
+    assert score(g) == 484
+    assert moves(g) == 3
+    assert last_refilled(g) == 1
+
+    // Next clear starts the streak at 1 again with no streak bonus, best stays 2.
+    set_rack(mut g, 0, 0, 7)
+    for c: u32 in 0..8 {
+        g.board[18 + c] = 6
+    }
+    assert place(mut g, 0, 2, 8) == 1
+    assert last_gain(g) == 191
+    assert last_units(g) == 1
+    assert last_streak(g) == 1
+    assert last_streak_bonus(g) == 0
+    assert streak(g) == 1
+    assert best_streak(g) == 2
+    assert score(g) == 675
+    assert total_units(g) == 3
+}
+
+// ---------------------------------------------------------------------------
+// 6. Rack refill
+// ---------------------------------------------------------------------------
+
+test "rack refills only after all three slots have been used" {
+    let g = blank_state()
+    reset(mut g, 101, 202)
+    clear_board(mut g)
+    let m1_before = piece_mask(g, 1)
+    let m2_before = piece_mask(g, 2)
+    let c1_before = piece_color(g, 1)
+    let c2_before = piece_color(g, 2)
+
+    let pos0 = choose_first_fit(g, 0)
+    assert pos0 != 0xffffffff
+    assert place(mut g, 0, pos0 / 9, pos0 % 9) == 1
+    assert piece_mask(g, 0) == 0
+    assert piece_color(g, 0) == 0
+    assert piece_mask(g, 1) == m1_before
+    assert piece_mask(g, 2) == m2_before
+    assert piece_color(g, 1) == c1_before
+    assert piece_color(g, 2) == c2_before
+    assert last_refilled(g) == 0
+
+    let pos1 = choose_first_fit(g, 1)
+    assert pos1 != 0xffffffff
+    assert place(mut g, 1, pos1 / 9, pos1 % 9) == 1
+    assert piece_mask(g, 0) == 0
+    assert piece_color(g, 0) == 0
+    assert piece_mask(g, 1) == 0
+    assert piece_color(g, 1) == 0
+    assert piece_mask(g, 2) == m2_before
+    assert last_refilled(g) == 0
+
+    let pos2 = choose_first_fit(g, 2)
+    assert pos2 != 0xffffffff
+    assert place(mut g, 2, pos2 / 9, pos2 % 9) == 1
+    assert last_refilled(g) == 1
+    for slot: u32 in 0..3 {
+        assert piece_mask(g, slot) != 0
+        assert piece_mask(g, slot) <= 511
+        let color = piece_color(g, slot)
+        assert color >= 1 && color <= 8
+    }
+}
+
+test "refill guarantees a fitting piece whenever any piece can fit" {
+    // Sparse isolated holes (every third row and column): only a dot fits.
+    for s: u32 in 1..21 {
+        let g = blank_state()
+        reset(mut g, s * 13, s * 17)
+        for r: u32 in 0..9 {
+            for c: u32 in 0..9 {
+                if r % 3 == 0 && c % 3 == 0 {
+                    g.board[r * 9 + c] = 0
+                } else {
+                    g.board[r * 9 + c] = 1
+                }
+            }
+        }
+        for slot: u32 in 0..3 {
+            g.rack_ids[slot] = 0
+            g.rack_colors[slot] = 0
+        }
+        refill_rack(mut g)
+        let found_dot = false
+        for slot: u32 in 0..3 {
+            assert piece_mask(g, slot) != 0
+            let color = piece_color(g, slot)
+            assert color >= 1 && color <= 8
+            if piece_mask(g, slot) == 1 {
+                found_dot = true
+            }
+        }
+        assert found_dot
+        assert any_move(g) == 1
+        assert game_over(g) == 0
+
+        // Now a completely full board: no piece can fit.
+        for i: u32 in 0..81 {
+            g.board[i] = 2
+        }
+        refill_rack(mut g)
+        assert any_move(g) == 0
+        assert game_over(g) == 1
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 7. Game over
+// ---------------------------------------------------------------------------
+
+test "board full is game over and any_move is consistent" {
+    let g = blank_state()
+    for i: u32 in 0..81 {
+        g.board[i] = 1
+    }
+    for slot: u32 in 0..3 {
+        set_rack(mut g, slot, 0, 1)
+    }
+    assert any_move(g) == 0
+    assert game_over(g) == 1
+    let score_before = score(g)
+    let rng_before = g.rng
+    assert place(mut g, 0, 0, 0) == 0
+    assert place(mut g, 1, 5, 5) == 0
+    assert score(g) == score_before
+    assert moves(g) == 0
+    assert g.rng == rng_before
+    check_last_zero(g)
+}
+
+test "blocked board ends the game on the move and reports last_game_over" {
+    // Checkerboard board: only isolated single cells are empty, so only a dot fits.
+    let g = blank_state()
+    for r: u32 in 0..9 {
+        for c: u32 in 0..9 {
+            if (r + c) % 2 == 0 {
+                g.board[r * 9 + c] = 2
+            } else {
+                g.board[r * 9 + c] = 0
+            }
+        }
+    }
+    set_rack(mut g, 0, 0, 1)  // dot
+    set_rack(mut g, 1, 33, 2) // 3x3 square
+    set_rack(mut g, 2, 33, 3) // 3x3 square
+    assert any_move(g) == 1
+    assert game_over(g) == 0
+    assert place(mut g, 0, 0, 1) == 1
+    assert cell(g, 0, 1) == 1
+    assert last_units(g) == 0
+    assert last_gain(g) == 1
+    assert last_game_over(g) == 1
+    assert last_refilled(g) == 0
+    assert any_move(g) == 0
+    assert game_over(g) == 1
+    // Remaining slots are non-empty but neither 3x3 square fits.
+    assert piece_mask(g, 1) == 511
+    assert piece_mask(g, 2) == 511
+    assert place(mut g, 1, 0, 0) == 0
+    assert score(g) == 1
+    assert moves(g) == 1
+    check_last_zero(g)
+}
+
+// ---------------------------------------------------------------------------
+// 8. Total getters
+// ---------------------------------------------------------------------------
+
+test "getters are total for out-of-range arguments" {
+    let g = dot_state()
+    // Make one row clear so last_cleared_cell has valid data and count 9.
+    for c: u32 in 0..8 {
+        g.board[c] = 2
+    }
+    assert place(mut g, 0, 0, 8) == 1
+    assert last_cleared_count(g) == 9
+    assert last_cleared_cell(g, 0) == 0
+    assert last_cleared_cell(g, 8) == 8
+    assert last_cleared_cell(g, 9) == 255
+    assert last_cleared_cell(g, 80) == 255
+    assert last_cleared_cell(g, 81) == 255
+    assert last_cleared_cell(g, 0xffffffff) == 255
+    assert cell(g, 0, 9) == 0
+    assert cell(g, 9, 0) == 0
+    assert cell(g, 9, 9) == 0
+    assert cell(g, 0xffffffff, 0) == 0
+    assert cell(g, 0, 0xffffffff) == 0
+    assert piece_mask(g, 3) == 0
+    assert piece_mask(g, 100) == 0
+    assert piece_mask(g, 0xffffffff) == 0
+    assert piece_color(g, 3) == 0
+    assert piece_color(g, 100) == 0
+    assert piece_color(g, 0xffffffff) == 0
+    assert piece_mask(g, 0) == 0
+    assert piece_color(g, 0) == 0
+    // Empty slots return 0 for both mask and colour.
+    assert piece_mask(g, 1) == 1
+    assert piece_color(g, 1) == 5
+}
+
+// ---------------------------------------------------------------------------
+// 9. Determinism and fuzz invariants
+// ---------------------------------------------------------------------------
+
+test "full replay is deterministic for the same seed and choices" {
+    let g1 = blank_state()
+    reset(mut g1, 0x12345678, 0x9abcdef0)
+    let g2 = blank_state()
+    reset(mut g2, 0x12345678, 0x9abcdef0)
+    let ts1: u32 = 7777
+    let ts2: u32 = 7777
+    let steps: u32 = 0
+    while steps < 400 && game_over(g1) == 0 {
+        let c1 = choose_random_move(g1, mut ts1)
+        let c2 = choose_random_move(g2, mut ts2)
+        assert c1 == c2
+        let m1 = c1 != 0xffffffff
+        if m1 {
+            assert place(mut g1, c1 / 100, (c1 / 10) % 10, c1 % 10) == 1
+            assert place(mut g2, c2 / 100, (c2 / 10) % 10, c2 % 10) == 1
+        }
+        for r: u32 in 0..9 {
+            for c: u32 in 0..9 {
+                assert cell(g1, r, c) == cell(g2, r, c)
+            }
+        }
+        for slot: u32 in 0..3 {
+            assert piece_mask(g1, slot) == piece_mask(g2, slot)
+            assert piece_color(g1, slot) == piece_color(g2, slot)
+        }
+        assert score(g1) == score(g2)
+        assert streak(g1) == streak(g2)
+        assert best_streak(g1) == best_streak(g2)
+        assert moves(g1) == moves(g2)
+        assert total_units(g1) == total_units(g2)
+        assert best_combo(g1) == best_combo(g2)
+        assert game_over(g1) == game_over(g2)
+        assert any_move(g1) == any_move(g2)
+        assert g1.rng == g2.rng
+        assert last_gain(g1) == last_gain(g2)
+        assert last_units(g1) == last_units(g2)
+        assert g1.last_slot == g2.last_slot
+        assert g1.last_row == g2.last_row
+        assert g1.last_col == g2.last_col
+        if !m1 {
+            assert game_over(g1) == 1
+        }
+        steps += 1
+    }
+    assert steps > 0
+    assert game_over(g1) == 1
+    assert game_over(g2) == 1
+    assert score(g1) == score(g2)
+    assert moves(g1) == moves(g2)
+}
+
+test "fuzz invariants over many seeds and random valid moves" {
+    for seed_index: u32 in 0..24 {
+        let g = blank_state()
+        reset(mut g, seed_index * 7919 + 17, seed_index * 104729 + 99)
+        let ts: u32 = 0x9e3779b9 ^ (seed_index * 7919 + 1)
+        let steps: u32 = 0
+        while steps < 400 && game_over(g) == 0 {
+            let score_before = score(g)
+            let moves_before = moves(g)
+            let streak_before = streak(g)
+            let best_streak_before = best_streak(g)
+            let total_units_before = total_units(g)
+            let rng_before = g.rng
+            let code = choose_random_move(g, mut ts)
+            if code == 0xffffffff {
+                assert game_over(g) == 1
+                assert any_move(g) == 0
+            } else {
+                assert place(mut g, code / 100, (code / 10) % 10, code % 10) == 1
+                assert score(g) >= score_before
+                assert last_gain(g) == score(g) - score_before
+                let units = last_units(g)
+                let placed = last_place_bonus(g)
+                let cleared = last_cleared_count(g)
+                assert placed >= 1 && placed <= 9
+                assert placed == last_placed_count(g)
+                assert last_cell_bonus(g) == cleared * 10
+                assert last_line_bonus(g) == units * 100
+                let expected_combo: u32 = if units >= 2 { 50 * units * (units - 1) } else { 0 }
+                assert last_combo_bonus(g) == expected_combo
+                let expected_streak: u32 = if last_streak(g) >= 2 { 100 * (last_streak(g) - 1) } else { 0 }
+                assert last_streak_bonus(g) == expected_streak
+                assert last_gain(g) == last_place_bonus(g) + last_cell_bonus(g) + last_line_bonus(g)
+                    + last_combo_bonus(g) + last_streak_bonus(g)
+                assert moves(g) == moves_before + 1
+                assert cleared <= 81
+                assert units <= 27
+                assert units == test_popcount(last_rows_mask(g)) + test_popcount(last_cols_mask(g))
+                    + test_popcount(last_boxes_mask(g))
+                assert last_rows_mask(g) <= 511
+                assert last_cols_mask(g) <= 511
+                assert last_boxes_mask(g) <= 511
+                if units > 0 {
+                    assert streak(g) == streak_before + 1
+                } else {
+                    assert streak(g) == 0
+                }
+                assert last_streak(g) == streak(g)
+                assert best_streak(g) >= best_streak_before
+                assert best_streak(g) >= streak(g)
+                assert best_combo(g) >= units
+                assert total_units(g) == total_units_before + units
+                if last_refilled(g) == 1 {
+                    assert g.rng != rng_before
+                } else {
+                    assert g.rng == rng_before
+                }
+                assert g.rng != 0
+
+                // Cleared cells are distinct, in range and actually empty on the board.
+                let seen: [u8; 81] = [0; 81]
+                for i: u32 in 0..cleared {
+                    let idx = last_cleared_cell(g, i)
+                    assert idx < 81
+                    assert seen[idx] == 0
+                    seen[idx] = 1
+                    assert cell(g, idx / 9, idx % 9) == 0
+                }
+                assert last_cleared_cell(g, cleared) == 255
+
+                // Board cells are valid colour ids.
+                for r: u32 in 0..9 {
+                    for c: u32 in 0..9 {
+                        assert cell(g, r, c) <= 8
+                    }
+                }
+
+                // Rack integrity and refill rules.
+                for slot: u32 in 0..3 {
+                    let m = piece_mask(g, slot)
+                    let pc = piece_color(g, slot)
+                    assert m <= 511
+                    if m == 0 {
+                        assert pc == 0
+                    } else {
+                        assert m != 0
+                        assert pc >= 1 && pc <= 8
+                    }
+                }
+                assert last_refilled(g) <= 1
+                if last_refilled(g) == 1 {
+                    for slot: u32 in 0..3 {
+                        assert piece_mask(g, slot) != 0
+                    }
+                }
+                assert last_game_over(g) <= 1
+                assert last_game_over(g) == game_over(g)
+                assert game_over(g) == (if any_move(g) == 1 { 0 } else { 1 })
+            }
+            steps += 1
+        }
+        // Game terminates cleanly.
+        assert steps < 400
+        assert game_over(g) == 1
+        assert any_move(g) == 0
+        let score_end = score(g)
+        let moves_end = moves(g)
+        let rng_end = g.rng
+        assert place(mut g, 0, 0, 0) == 0
+        assert score(g) == score_end
+        assert moves(g) == moves_end
+        assert g.rng == rng_end
+        check_last_zero(g)
+    }
+}

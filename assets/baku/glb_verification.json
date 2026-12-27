@@ -1,0 +1,288 @@
+[
+  {
+    "file": "board_base.glb",
+    "bytes": 643136,
+    "generator": "Baku native glTF exporter",
+    "sceneNodes": [
+      "BoardBase"
+    ],
+    "meshNodes": 1,
+    "primitives": 4,
+    "materials": [
+      {
+        "name": "BoardAubergine",
+        "baseColorFactor": [
+          0.0203,
+          0.011,
+          0.0296,
+          1
+        ],
+        "baseColorHex": "#271b30ff",
+        "metallic": 0,
+        "roughness": 0.41999998688697815,
+        "extensions": [],
+        "doubleSided": true
+      },
+      {
+        "name": "BoardRecess",
+        "baseColorFactor": [
+          0.0075,
+          0.0052,
+          0.0116,
+          1
+        ],
+        "baseColorHex": "#15101cff",
+        "metallic": 0,
+        "roughness": 0.5,
+        "extensions": [
+          "KHR_materials_specular"
+        ],
+        "doubleSided": true
+      },
+      {
+        "name": "BoardPad",
+        "baseColorFactor": [
+          0.0343,
+          0.0296,
+          0.0513,
+          1
+        ],
+        "baseColorHex": "#343040ff",
+        "metallic": 0,
+        "roughness": 0.36000001430511475,
+        "extensions": [],
+        "doubleSided": true
+      },
+      {
+        "name": "BoardBrass",
+        "baseColorFactor": [
+          0.5457,
+          0.3278,
+          0.1119,
+          1
+        ],
+        "baseColorHex": "#c39b5eff",
+        "metallic": 0.8500000238418579,
+        "roughness": 0.2800000011920929,
+        "extensions": [],
+        "doubleSided": true
+      }
+    ],
+    "triangles": 12552,
+    "vertices": 11730,
+    "attributes": [
+      "NORMAL",
+      "POSITION",
+      "TANGENT",
+      "TEXCOORD_0"
+    ],
+    "nonUnitNormals": 0,
+    "boundsYUp": {
+      "min": [
+        -3.42,
+        -0.4,
+        -3.42
+      ],
+      "max": [
+        3.42,
+        0.044,
+        3.42
+      ],
+      "size": [
+        6.84,
+        0.444,
+        6.84
+      ]
+    },
+    "hasLights": false,
+    "cameras": 0,
+    "animations": 0,
+    "images": 0,
+    "extensionsUsed": [
+      "KHR_materials_specular"
+    ]
+  },
+  {
+    "file": "tile.glb",
+    "bytes": 47848,
+    "generator": "Baku native glTF exporter",
+    "sceneNodes": [
+      "Tile"
+    ],
+    "meshNodes": 1,
+    "primitives": 1,
+    "materials": [
+      {
+        "name": "TileWhite",
+        "baseColorFactor": [
+          0.9,
+          0.9,
+          0.92,
+          1
+        ],
+        "baseColorHex": "#f3f3f5ff",
+        "metallic": 0,
+        "roughness": 0.1599999964237213,
+        "extensions": [
+          "KHR_materials_clearcoat"
+        ],
+        "doubleSided": true
+      }
+    ],
+    "triangles": 1368,
+    "vertices": 794,
+    "attributes": [
+      "NORMAL",
+      "POSITION",
+      "TANGENT",
+      "TEXCOORD_0"
+    ],
+    "nonUnitNormals": 0,
+    "boundsYUp": {
+      "min": [
+        -0.3,
+        0,
+        -0.3
+      ],
+      "max": [
+        0.3,
+        0.38,
+        0.3
+      ],
+      "size": [
+        0.59999,
+        0.38,
+        0.59999
+      ]
+    },
+    "hasLights": false,
+    "cameras": 0,
+    "animations": 0,
+    "images": 0,
+    "extensionsUsed": [
+      "KHR_materials_clearcoat"
+    ]
+  },
+  {
+    "file": "shard.glb",
+    "bytes": 8968,
+    "generator": "Baku native glTF exporter",
+    "sceneNodes": [
+      "Shard"
+    ],
+    "meshNodes": 1,
+    "primitives": 1,
+    "materials": [
+      {
+        "name": "ShardWhite",
+        "baseColorFactor": [
+          0.91,
+          0.91,
+          0.94,
+          1
+        ],
+        "baseColorHex": "#f4f4f8ff",
+        "metallic": 0,
+        "roughness": 0.10000000149011612,
+        "extensions": [
+          "KHR_materials_clearcoat"
+        ],
+        "doubleSided": true
+      }
+    ],
+    "triangles": 212,
+    "vertices": 128,
+    "attributes": [
+      "NORMAL",
+      "POSITION",
+      "TANGENT",
+      "TEXCOORD_0"
+    ],
+    "nonUnitNormals": 0,
+    "boundsYUp": {
+      "min": [
+        -0.11752,
+        -0.06347,
+        -0.06301
+      ],
+      "max": [
+        0.11752,
+        0.06347,
+        0.06301
+      ],
+      "size": [
+        0.23504,
+        0.12694,
+        0.12602
+      ]
+    },
+    "hasLights": false,
+    "cameras": 0,
+    "animations": 0,
+    "images": 0,
+    "extensionsUsed": [
+      "KHR_materials_clearcoat"
+    ]
+  },
+  {
+    "file": "shard_alt.glb",
+    "bytes": 6832,
+    "generator": "Baku native glTF exporter",
+    "sceneNodes": [
+      "ShardAlt"
+    ],
+    "meshNodes": 1,
+    "primitives": 1,
+    "materials": [
+      {
+        "name": "ShardWhite",
+        "baseColorFactor": [
+          0.91,
+          0.91,
+          0.94,
+          1
+        ],
+        "baseColorHex": "#f4f4f8ff",
+        "metallic": 0,
+        "roughness": 0.10000000149011612,
+        "extensions": [
+          "KHR_materials_clearcoat"
+        ],
+        "doubleSided": true
+      }
+    ],
+    "triangles": 144,
+    "vertices": 92,
+    "attributes": [
+      "NORMAL",
+      "POSITION",
+      "TANGENT",
+      "TEXCOORD_0"
+    ],
+    "nonUnitNormals": 0,
+    "boundsYUp": {
+      "min": [
+        -0.09122,
+        -0.06032,
+        -0.08337
+      ],
+      "max": [
+        0.09122,
+        0.06032,
+        0.08337
+      ],
+      "size": [
+        0.18244,
+        0.12065,
+        0.16674
+      ]
+    },
+    "hasLights": false,
+    "cameras": 0,
+    "animations": 0,
+    "images": 0,
+    "extensionsUsed": [
+      "KHR_materials_clearcoat"
+    ]
+  }
+]

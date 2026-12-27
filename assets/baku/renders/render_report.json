@@ -1,0 +1,55 @@
+{
+  "renders": [
+    {
+      "file": "hero_board.png",
+      "camera": "HeroCam",
+      "ms": 38404,
+      "mean_luma": 0.2646,
+      "clipped_pct": 0,
+      "width": 1600,
+      "height": 1200
+    },
+    {
+      "file": "tile_closeup.png",
+      "camera": "TileCam",
+      "ms": 73289,
+      "mean_luma": 0.5759,
+      "clipped_pct": 0.91,
+      "width": 1600,
+      "height": 1200
+    },
+    {
+      "file": "shard_view.png",
+      "camera": "ShardCam",
+      "ms": 66723,
+      "mean_luma": 0.4519,
+      "clipped_pct": 0.02,
+      "width": 1600,
+      "height": 1200
+    },
+    {
+      "file": "shard_macro.png",
+      "camera": "ShardMacroCam",
+      "ms": 67779,
+      "mean_luma": 0.3852,
+      "clipped_pct": 0.01,
+      "width": 1600,
+      "height": 1200
+    },
+    {
+      "file": "board_top.png",
+      "camera": "TopCam",
+      "ms": 40184,
+      "mean_luma": 0.3363,
+      "clipped_pct": 0,
+      "width": 1600,
+      "height": 1200
+    }
+  ],
+  "contact_sheet": {
+    "path": "/home/ronin/Projects/cazh/assets/baku/renders/contact_sheet.png",
+    "cells": "/home/ronin/Projects/cazh/assets/baku/renders/contact_sheet.cells.json",
+    "cols": 2,
+    "rows": 2
+  }
+}

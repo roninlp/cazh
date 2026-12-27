@@ -1,0 +1,6 @@
+Package {
+    name: "blocks"
+    version: "0.1.0"
+    entry: "blocks.main"
+    ffi: Ffi { symbols: ["cazh_blocks_*"] }
+}
