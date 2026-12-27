@@ -103,6 +103,8 @@ Good defaults from Blocks worth reusing:
 
 If your game needs 3D, follow the Blocks pattern: a renderer class owning one canvas/scene, React state held outside Three, and GLB assets in `public/models/` with their Baku source in `assets/baku/<game>/`.
 
+For a 2D game with dimensional polish, see `src/games/fruit-merge/`: its Blood engine owns fixed-step circle physics and merging, while a pure Canvas 2D renderer draws radial-gradient glossy fruit, jar rim, particles and floating scores. It also uses the shared `src/platform/Dialog.tsx` for accessible dialogs and tracks a UI-only “best merged tier” from engine events when the raw engine counter includes spawned fruit.
+
 The scaffolded manifest uses `loadComponent: () => import('./Game').then(...)`, so the game screen is code-split and only downloaded when someone opens it. Small, dependency-free games can alternatively pass an eager `Component` directly. Keep `Cover` lightweight either way, since shelf art is bundled with the landing page.
 
 ## 4. Make the shelf art

@@ -6,7 +6,7 @@ cazh is split into three layers that can evolve independently:
 2. **A game module** — everything specific to one casual game, colocated under `src/games/<id>/`.
 3. **Per-game Blood engine** — deterministic rules compiled to a standalone `.wasm` module.
 
-The first game, Blocks, also has a Baku asset pack under `assets/baku/`.
+Blocks (the first game) has a Baku asset pack under `assets/baku/`; Fruit Merge (the second) is a 2D Canvas game with a Blood physics engine.
 
 ```text
 src/platform/        React shell, no game rules
@@ -43,6 +43,8 @@ Hash routing avoids server rewrites for static hosting. `navigate(hash)` and pla
 - `cazh_blocks_reset(g, seed_lo, seed_hi)` — deterministic xorshift32 RNG, fresh rack.
 - `cazh_blocks_place(g, slot, row, col)` — `1` on valid placement, `0` otherwise; zeroes last-event fields first.
 - Board, rack, totals and last-event getters (see `docs/ENGINE_SPEC.md`).
+
+Shapes are 25-bit masks over a 5×5 grid (`bit = dy * 5 + dx`). Indices 0..33 are the original polyominoes (3×3 masks re-encoded into the 5-wide grid); indices 34..37 are the straight **I4/I5 bars** in both orientations (masks 15, 33825, 31, 1082401; weights 3, 3, 2, 2). `NUM_SHAPES = 38`, `TOTAL_WEIGHT = 105`.
 
 The state is **host-owned**: `engine.ts` calls `blood_alloc(size, 8)` once when the WASM instance is created and passes that pointer as the first argument to every export. Blood has no hidden mutable globals; this keeps the engine testable (native Blood tests construct `GameState` directly) and makes the ABI trivially inspectable. `blood_free` is called on component unmount.
 
@@ -82,7 +84,7 @@ The rack filler retries and then forces a fitting piece whenever any shape fits,
 - **Ghost preview** — nine pooled meshes sharing one transparent material. The component raycasts from the pointer to the plane `y = 0.16`, rounds to the nearest anchor for the piece's bounding box, checks the in-bounds/empty rule against the current board for colour, and calls `setGhost`. A blocked placement is shown in translucent red, while valid cells use the piece colour.
 - **Shatter** — `spawnClear` receives the cleared cell indexes and their pre-clear colours. For each cell it spawns 4–6 instanced shards (two crystal variants) with random offsets, outward/upward velocities, and tumble angular velocities. Gravity is integrated with a clamped `dt`; shards are culled below `y = −4.8` or at end of life. Two `InstancedMesh` pools (512 each) render them with `instanceColor`.
 - **Beams and punch** — completed rows/columns get additive plane beams; completed boxes get a soft flat glow; a short decaying camera shake scales with unit count and streak. All temporary resources are disposed as they expire. When `prefers-reduced-motion: reduce` matches, the shake is skipped and clear effects keep the shatter readable with fewer, slower, lower-launch shards.
-- **Picking** — `pickAnchor(clientX, clientY, w, h)` uses the same camera constants as `resize()`. The Playwright helper mirrors those constants to compute clicks precisely; if the camera framing or cell pitch changes, update both `renderer.ts` and `tests/helpers/ui.ts`.
+- **Picking** — `pickAnchor(clientX, clientY, w, h)` converts a pointer position into a top-left anchor using the same camera constants as `resize()`. For 4- and 5-long pieces the anchor is based on the bounding-box centre; `updateHover` then **clamps the anchor** to `0..(9−height)` / `0..(9−width)` so hovering near or past an edge keeps the ghost visible at the nearest in-bounds spot (green when it fits, red when blocked) instead of hiding it. Clicks use the same clamp. The Playwright helper mirrors the camera constants to compute clicks precisely; if the camera framing or cell pitch changes, update both `renderer.ts` and `tests/helpers/ui.ts`.
 - **Disposal** — `dispose()` cancels the RAF loop, disconnects the `ResizeObserver`, disposes geometries/materials/render targets, and disposes the renderer.
 
 One renderer caveat: `RoomEnvironment`, `PCFShadowMap`, and `MeshPhysicalMaterial` clearcoat are deliberate choices for Three.js r188; `PCFSoftShadowMap` is removed in this version, so standard `PCFShadowMap` is used.
@@ -104,6 +106,30 @@ The best score is updated after every placement through `applyBest` (localStorag
 
 `BlocksSound` lazily creates an `AudioContext` on the first user gesture, routes voices through a master gain and a `DynamicsCompressor`, and synthesises every cue: select/deselect blips, placement thump + click, clear arpeggio (length scales with units and streak), combo/streak sparkle layers, invalid buzz, rack chime, game-over descent, and new-best fanfare. Noise comes from a cached white-noise buffer through a high-pass filter. Muting ramps the master gain and persists to `cazh:sound`.
 
+## Fruit Merge engine & 2D renderer
+
+`engine/fruit-merge/fruit_merge.blood` (package `fruit_merge`, 7,188-byte state) owns all gameplay physics and rules. The ABI uses `u32`/`f32` scalars and the same host-owned pointer pattern as Blocks:
+
+- `cazh_fruit_state_size()`, `reset(g, seed_lo, seed_hi)`, `step(g)`, `drop(g, x) -> u32`, `can_drop(g)`.
+- Fruit list getters (`count`, `fruit_x/y/radius/tier`), totals (`score`, `best_tier`, `merges`, `current`, `next`, `dropped`, `game_over`, `danger`), `tier_count`, `tier_radius`.
+- A batch-swapped event queue (`poll_events` then `event_x/y/tier/kind`) for merge/pop visuals and sound.
+
+Simulation details:
+
+- Fixed 120 Hz step; gravity 1800 u/s² applied before position updates; 8 iterations of pairwise circle collision resolution per step with 0.8 positional correction, mass proportional to radius², damped impulses (pair/wall/floor restitution 0.12–0.2), air damping and floor friction. Piles settle cleanly without micro-bouncing.
+- Board 400×560, overflow line at y=92. 8 tiers with radii `[15, 20, 26, 33, 41, 50, 60, 72]`. Only tiers 0..2 spawn (weights 50/32/18); `current` is the held fruit, `next` is shown in the top bar. `drop` spawns at `y = -r` (clamped x), advances the queue and starts a 48-tick cooldown. `best_tier` is the highest tier ever present (including spawns); the UI separately tracks the highest tier *created by a merge* via events so “Best fruit” never shows a spawned Grape before the player has actually merged anything.
+- Identical tiers within 0.5 units of contact merge into a new fruit one tier up at the midpoint with the average parent velocity plus a small upward kick and a fresh 0.75 s overflow grace. Merging into tier n pays `2^(n-1) * 10`; two tier-7 Watermelons both vanish, emit a `kind=1` event and pay 1,000.
+- Overflow: any fruit older than 0.75 s whose top is above y=92 accumulates the danger timer; the timer resets when the line is clear and game over fires at 300 ticks (2.5 s). After game over the engine is frozen and drops are rejected.
+
+`src/games/fruit-merge/engine.ts` is the typed bridge, exposing `tierRadii` read once at load and `snapshot()`/`pollEvents()`. `renderer.ts` is a pure Canvas 2D class:
+
+- Engine coordinates (400×560) are mapped onto a DPR-aware canvas, clipped to a rounded jar. No WebGL or Three.js is loaded for this game.
+- `drawFruit` draws each fruit as a shaded sphere: radial light-to-dark body gradient, soft offset depth shadow, clipped patterns (seeds, stripes, citrus dimples, peach crease, leaf/stem), lower-right ambient shade, specular highlight, rim light, and a small upright face. The same function draws the Next preview, best-fruit badge and ladder icons, so every fruit looks consistent.
+- The jar draws a glowing backdrop, the dashed limit line (animated DANGER state when the overflow timer is running), aim guide, held fruit preview, settled fruits, merge rings, sparkle particles and floating score numbers. No external images or 3D assets are used.
+- Input/loop: `FruitMerge.tsx` runs the engine at a fixed step with an accumulator, polls events each frame, updates React HUD state only when values change, and tracks the best merged tier. Pointer aim/drop and keyboard ←/→/Space/Enter/↓ are both supported. A click/tap during the 0.4 s drop cooldown sets a single pending drop that fires as soon as the engine is ready. Reduced-motion preferences are respected by CSS and the score count-up.
+
+Shared platform UI added for Fruit Merge lives in `src/platform/Dialog.tsx` (focus trap/restore, `[data-autofocus]`, backdrop close); Blocks has its own equivalent dialog.
+
 ## Build and asset pipelines
 
 | Pipeline | Entry | Output |
@@ -113,18 +139,20 @@ The best score is updated after every placement through `applyBest` (localStorag
 | 3D assets | Baku session `cazh-assets`, scripts in `assets/baku/` | `public/models/*.glb`, previews, `.blend` sources |
 | Frontend | Vite 8 + React 19 + TypeScript; game screens using `loadComponent` are code-split | `dist/` |
 
-`bun run dev` and `bun run build` both rebuild the engine first. The compiled `blocks.wasm` is committed alongside the source for convenience, but `public/engines/` is generated by the build script. The asset rebuild is intentionally manual (Baku/Blender), not part of `bun run build`.
+`bun run dev` and `bun run build` both rebuild every engine first (`blocks.wasm` and `fruit-merge.wasm`). The compiled engines are committed alongside the source for convenience, but `public/engines/` is generated by the build script. The asset rebuild is intentionally manual (Baku/Blender), not part of `bun run build`.
 
 ## Testing strategy
 
-- **Blood native tests** (`engine/blocks/blocks_tests.blood`, 18 tests) exercise the pure engine without a browser: reset/determinism, shape table validity, all rows/columns/boxes, overlapping clears, combo and streak formulas, refill guarantees, game over, invalid placement purity, and a multi-seed fuzz invariant test.
-- **Vitest** (`src/**/*.test.ts`, `tests/unit/`, 21 tests) covers pure mask/placement helpers, the cover-art pattern (it must not depict completed units), four raw-WASM scenarios against `public/engines/blocks.wasm` (boot, column clear, double combo, complete naive run), two `board_base.glb` contract checks (45/36 alternating pad vertices in checkerboard 3×3 boxes, no inner brass divider bars, bounds/pivot intact), and four `new:game` scaffolder checks run in a throwaway directory (generated files and `loadComponent`, readable names, tricky-title escaping, slug validation/duplicate refusal).
-- **Playwright** (`tests/*.spec.ts`, 15 tests) launches Chromium with SwiftShader WebGL and drives the real app. An independent `BlocksOracle` holds the same-WASM state in Node, picks moves, and compares the DOM HUD after each move. Tests cover the landing/shelf, best-score persistence, line clears, rack cycling, combo, streak, drag-and-drop, rejected drops, Escape, keyboard-only placement, restart confirmation, help dialog focus handling, full game-over flow (including landscape modal scrolling), the engine 404 error card, mute persistence, not-found routing, and phone touch placement.
+- **Blood native tests** — 49 tests across two engines:
+  - `engine/blocks/blocks_tests.blood` (21): reset/determinism, 38-shape table validity and 5×5 masks, 4/5-bar placement and clears, all rows/columns/boxes, overlapping clears, combo and streak formulas, refill guarantees, game over, invalid placement purity, and multi-seed fuzz invariants.
+  - `engine/fruit-merge/fruit_merge_tests.blood` (28): tier table/spawn weights, deterministic queue, drop clamping/cooldown, fall/wall/floor containment, identical-only merges at midpoint, every merge-tier score, tier-7 pop, 3-/4-fruit chains, overflow timing/reset, game-over freeze, event polling, 96-fruit density, replay determinism and fuzz invariants.
+- **Vitest** (`src/**/*.test.ts`, `tests/unit/`, 34 tests) covers Blocks mask/placement helpers (including 4/5 bars), Fruit Merge catalog/scoring/aim clamping, cover-art patterns for both games, raw-WASM Blocks scenarios (boot, seed-1 line clear, 4/5-bar pool, combo, naive game over), raw-WASM Fruit Merge scenarios (boot/radii, cooldown + cherry→strawberry merge/event, wall clamping, full overflow to game over/freeze), two `board_base.glb` contract checks (45/36 alternating pad vertices in checkerboard 3×3 boxes, no inner brass divider bars, bounds intact), and four `new:game` scaffolder checks.
+- **Playwright** (`tests/*.spec.ts`, 21 tests) launches Chromium with SwiftShader WebGL and drives the real app. Independent Node-side oracles (`BlocksOracle`, `FruitOracle`) hold the same-WASM state and validate outcomes. Coverage: landing/shelf (including the auto-added Fruit Merge card), best-score persistence for both games, Blocks line clears/rack/combo/streak/drag/drop rejection/Escape/keyboard placement/5-bar edge clamping/restart/help focus/game-over modal + landscape scroll/error card/mute/not-found/phone touch, and Fruit Merge drop+merge (+10), queued fast second tap, keyboard aiming/drop, help focus trap, restart confirm, phone touch and no-overflow layout.
 - **Typecheck** includes tests and config, so helper drift is caught at compile time where possible. Camera constants shared by renderer and test helper are deliberately duplicated with a comment; changing them requires updating both.
 
 ## Deliberate constraints
 
 - No state persistence for in-progress games: a reload starts a fresh round (best score is kept). Simplifies the engine state to a single flat struct and avoids stale-version restore bugs while the game is evolving.
 - No piece rotation: shapes are fixed polyominoes, matching the Blockudoku-style rules the game is based on. Adding rotation would mean storing an orientation on `RackPiece` and updating both renderer ghost logic and scoring tests.
-- WebGL is required for Blocks. The engine and the rest of the platform still load without it; a renderer failure shows a clear error card with a retry button.
+- WebGL is required for Blocks; Fruit Merge uses Canvas 2D and also works when WebGL is unavailable. The engines and the rest of the platform still load without WebGL; renderer/engine failures show a clear error card with a retry button.
 - Assets are procedural/solid-material; there are no baked texture maps yet, keeping the GLB pack under 1 MB and load times short.

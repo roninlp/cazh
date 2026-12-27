@@ -1,54 +1,59 @@
 namespace blocks
 
-// Blocks rules engine: 9x9 board, 3-slot rack, 24..34 weighted polyominoes.
+// Blocks rules engine: 9x9 board, 3-slot rack, 38 weighted polyominoes.
 // All state lives in the flat GameState struct passed in by the host as a pointer.
 
 const BOARD_W: u32 = 9
 const BOARD_H: u32 = 9
 const BOARD_CELLS: u32 = 81
 const RACK_SLOTS: u32 = 3
-const NUM_SHAPES: u32 = 34
-const TOTAL_WEIGHT: u32 = 95
+const NUM_SHAPES: u32 = 38
+const TOTAL_WEIGHT: u32 = 105
 
-// Each mask is normalized so the bounding box top-left is (0, 0). Bit dy * 3 + dx.
-const SHAPES: [u32; 34] = [
-    1,   // 0  dot
-    3,   // 1  horizontal domino
-    9,   // 2  vertical domino
-    7,   // 3  horizontal I3
-    73,  // 4  vertical I3
-    25,  // 5  L tromino A
-    19,  // 6  L tromino B
-    11,  // 7  L tromino C
-    26,  // 8  L tromino D
-    27,  // 9  2x2 square
-    23,  // 10 T up
-    58,  // 11 T down
-    89,  // 12 T right (stem left)
-    154, // 13 T left (stem right)
-    201, // 14 L tetromino vertical
-    210, // 15 J tetromino vertical
-    15,  // 16 L tetromino horizontal
-    39,  // 17 J tetromino horizontal
-    30,  // 18 S tetromino horizontal
-    51,  // 19 Z tetromino horizontal
-    153, // 20 S tetromino vertical
-    90,  // 21 Z tetromino vertical
-    186, // 22 plus pentomino
-    61,  // 23 U pentomino open top
-    47,  // 24 U pentomino open bottom
-    203, // 25 U pentomino sideways
-    457, // 26 L pentomino
-    484, // 27 J pentomino
-    91,  // 28 P pentomino
-    273, // 29 main diagonal 3
-    84,  // 30 anti-diagonal 3
-    219, // 31 2x3 rectangle
-    63,  // 32 3x2 rectangle
-    511, // 33 3x3 square
+// Each mask is normalized so the bounding box top-left is (0, 0).
+// Bit dy * 5 + dx on a 5x5 grid.
+const SHAPES: [u32; 38] = [
+    1,     // 0  dot
+    3,     // 1  horizontal domino
+    33,    // 2  vertical domino
+    7,     // 3  horizontal I3
+    1057,  // 4  vertical I3
+    97,    // 5  L tromino A
+    67,    // 6  L tromino B
+    35,    // 7  L tromino C
+    98,    // 8  L tromino D
+    99,    // 9  2x2 square
+    71,    // 10 T up
+    226,   // 11 T down
+    1121,  // 12 T right (stem left)
+    2146,  // 13 T left (stem right)
+    3105,  // 14 L tetromino vertical
+    3138,  // 15 J tetromino vertical
+    39,    // 16 L tetromino horizontal
+    135,   // 17 J tetromino horizontal
+    102,   // 18 S tetromino horizontal
+    195,   // 19 Z tetromino horizontal
+    2145,  // 20 S tetromino vertical
+    1122,  // 21 Z tetromino vertical
+    2274,  // 22 plus pentomino
+    229,   // 23 U pentomino open top
+    167,   // 24 U pentomino open bottom
+    3107,  // 25 U pentomino sideways
+    7201,  // 26 L pentomino
+    7300,  // 27 J pentomino
+    1123,  // 28 P pentomino
+    4161,  // 29 main diagonal 3
+    1092,  // 30 anti-diagonal 3
+    3171,  // 31 2x3 rectangle
+    231,   // 32 3x2 rectangle
+    7399,  // 33 3x3 square
+    15,    // 34 H4 (horizontal 4-bar)
+    33825, // 35 V4 (vertical 4-bar)
+    31,    // 36 H5 (horizontal 5-bar)
+    1082401, // 37 V5 (vertical 5-bar)
 ]
 
-const WEIGHTS: [u32; 34] = [
+const WEIGHTS: [u32; 38] = [
     10, // dot
     8,  // horizontal domino
     8,  // vertical domino
@@ -83,6 +88,10 @@ const WEIGHTS: [u32; 34] = [
     1,  // 2x3 rectangle
     1,  // 3x2 rectangle
     1,  // 3x3 square
+    3,  // H4
+    3,  // V4
+    2,  // H5
+    2,  // V5
 ]
 
 @repr(C)
@@ -179,10 +188,10 @@ priv fn popcount(x: u32) -> u32 {
 }
 
 priv fn shape_min_dx(mask: u32) -> u32 {
-    let best: u32 = 3
-    for dy: u32 in 0..3 {
-        for dx: u32 in 0..3 {
-            let bit = dy * 3 + dx
+    let best: u32 = 5
+    for dy: u32 in 0..5 {
+        for dx: u32 in 0..5 {
+            let bit = dy * 5 + dx
             if ((mask >> bit) & 1) != 0 && dx < best {
                 best = dx
             }
@@ -192,10 +201,10 @@ priv fn shape_min_dx(mask: u32) -> u32 {
 }
 
 priv fn shape_min_dy(mask: u32) -> u32 {
-    let best: u32 = 3
-    for dy: u32 in 0..3 {
-        for dx: u32 in 0..3 {
-            let bit = dy * 3 + dx
+    let best: u32 = 5
+    for dy: u32 in 0..5 {
+        for dx: u32 in 0..5 {
+            let bit = dy * 5 + dx
             if ((mask >> bit) & 1) != 0 && dy < best {
                 best = dy
             }
@@ -206,9 +215,9 @@ priv fn shape_min_dy(mask: u32) -> u32 {
 
 priv fn shape_max_dx(mask: u32) -> u32 {
     let best: u32 = 0
-    for dy: u32 in 0..3 {
-        for dx: u32 in 0..3 {
-            let bit = dy * 3 + dx
+    for dy: u32 in 0..5 {
+        for dx: u32 in 0..5 {
+            let bit = dy * 5 + dx
             if ((mask >> bit) & 1) != 0 && dx > best {
                 best = dx
             }
@@ -219,9 +228,9 @@ priv fn shape_max_dx(mask: u32) -> u32 {
 
 priv fn shape_max_dy(mask: u32) -> u32 {
     let best: u32 = 0
-    for dy: u32 in 0..3 {
-        for dx: u32 in 0..3 {
-            let bit = dy * 3 + dx
+    for dy: u32 in 0..5 {
+        for dx: u32 in 0..5 {
+            let bit = dy * 5 + dx
             if ((mask >> bit) & 1) != 0 && dy > best {
                 best = dy
             }
@@ -258,9 +267,9 @@ priv fn shape_fits_at(g: GameState, mask: u32, row: u32, col: u32) -> bool {
     }
     let min_dx = shape_min_dx(mask)
     let min_dy = shape_min_dy(mask)
-    for dy: u32 in 0..3 {
-        for dx: u32 in 0..3 {
-            let bit = dy * 3 + dx
+    for dy: u32 in 0..5 {
+        for dx: u32 in 0..5 {
+            let bit = dy * 5 + dx
             if ((mask >> bit) & 1) != 0 {
                 let r = row + (dy - min_dy)
                 let c = col + (dx - min_dx)
@@ -441,9 +450,9 @@ pub fn place(mut g: GameState, slot: u32, row: u32, col: u32) -> u32 {
     // Apply the piece.
     let min_dx = shape_min_dx(mask)
     let min_dy = shape_min_dy(mask)
-    for dy: u32 in 0..3 {
-        for dx: u32 in 0..3 {
-            let bit = dy * 3 + dx
+    for dy: u32 in 0..5 {
+        for dx: u32 in 0..5 {
+            let bit = dy * 5 + dx
             if ((mask >> bit) & 1) != 0 {
                 let r = row + (dy - min_dy)
                 let c = col + (dx - min_dx)

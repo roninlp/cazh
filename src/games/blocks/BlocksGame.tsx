@@ -189,9 +189,11 @@ function TrayPiece({ piece }: { piece: RackPiece }) {
     '--tile-dark': color.dark,
   } as CSSProperties;
   const filled = new Set(piece.cells.map((cell) => cell.dy * piece.width + cell.dx));
+  const span = Math.max(piece.width, piece.height);
+  const spanClass = span >= 5 ? 'is-span5' : span === 4 ? 'is-span4' : '';
 
   return (
-    <span className="tray-piece" style={style} aria-hidden="true">
+    <span className={`tray-piece ${spanClass}`} style={style} aria-hidden="true">
       {Array.from({ length: piece.width * piece.height }, (_, index) => (
         <span
           key={index}
@@ -399,36 +401,31 @@ export function BlocksGame({ onExit }: GameProps) {
       return;
     }
 
-    const fits =
-      anchor.row >= 0 &&
-      anchor.col >= 0 &&
-      anchor.row + piece.height <= BOARD_SIZE &&
-      anchor.col + piece.width <= BOARD_SIZE;
-    if (!fits) {
-      hoverRef.current = null;
-      renderer.setGhost(null);
-      return;
-    }
+    // Hovering near an edge should still show the piece at the nearest legal anchor
+    // instead of dropping the ghost. Clamp the top-left anchor so the whole bounding box
+    // stays on the board; overlap is still checked below and shown as a blocked ghost.
+    const row = Math.min(BOARD_SIZE - piece.height, Math.max(0, anchor.row));
+    const col = Math.min(BOARD_SIZE - piece.width, Math.max(0, anchor.col));
 
-    const valid = canPlaceOnBoard(piece, anchor.row, anchor.col, boardRef.current);
+    const valid = canPlaceOnBoard(piece, row, col, boardRef.current);
     const previous = hoverRef.current;
     if (
       !previous ||
-      previous.row !== anchor.row ||
-      previous.col !== anchor.col ||
+      previous.row !== row ||
+      previous.col !== col ||
       previous.valid !== valid ||
       previous.slot !== slot
     ) {
       renderer.setGhost({
         cells: piece.cells,
-        anchorRow: anchor.row,
-        anchorCol: anchor.col,
+        anchorRow: row,
+        anchorCol: col,
         color: piece.color,
         valid,
       });
     }
-    hoverRef.current = { row: anchor.row, col: anchor.col, valid, slot };
-    kbdAnchorRef.current = { row: anchor.row, col: anchor.col };
+    hoverRef.current = { row, col, valid, slot };
+    kbdAnchorRef.current = { row, col };
   }, []);
 
   /** Render the keyboard/ghost preview at an anchor and return whether it fits. */

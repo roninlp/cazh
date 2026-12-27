@@ -44,9 +44,10 @@ function decodeMask(mask: number): { width: number; height: number; cells: Array
   const cells: Array<[number, number]> = [];
   let width = 0;
   let height = 0;
-  for (let dy = 0; dy < 3; dy += 1) {
-    for (let dx = 0; dx < 3; dx += 1) {
-      if ((mask >> (dy * 3 + dx)) & 1) {
+  // Engine shapes use a 5x5 mask grid (bit = dy * 5 + dx).
+  for (let dy = 0; dy < 5; dy += 1) {
+    for (let dx = 0; dx < 5; dx += 1) {
+      if ((mask >> (dy * 5 + dx)) & 1) {
         cells.push([dx, dy]);
         width = Math.max(width, dx + 1);
         height = Math.max(height, dy + 1);

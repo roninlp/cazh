@@ -34,7 +34,7 @@ test.describe('Blocks on a phone', () => {
     const outcome = oracle.play(move);
     expect(outcome.ok).toBe(true);
     await expectHud(page, oracle);
-    await expect(page.locator('.score-card__value')).toHaveText('5');
+    await expect(page.locator('.score-card__value')).toHaveText(String(outcome.score));
     await expect(page.locator('.mini-stats dd').first()).toHaveText('1');
     await expect(page.locator('.tray-slot.is-active')).toHaveCount(0);
 

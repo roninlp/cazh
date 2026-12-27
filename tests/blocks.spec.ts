@@ -26,14 +26,14 @@ async function playMove(page: import('@playwright/test').Page, oracle: BlocksOra
 }
 
 test.describe('Blocks — Blood/WASM gameplay', () => {
-  test('places pieces, cycles the rack, clears a line and pays 193 for it', async ({ page }) => {
+  test('places pieces, cycles the rack, clears a line and pays 194 for it', async ({ page }) => {
     const tracker = trackPageErrors(page);
-    const oracle = await openSeed(page, 12345);
+    const oracle = await openSeed(page, 1);
 
     await expect(page.locator('.score-card__value')).toHaveText('0');
     await expect(page.locator('.tray-slot.has-piece')).toHaveCount(3);
 
-    // Seed 12345's greedy line: three setup placements fill column 0, then a vertical bar clears it.
+    // Seed 1's greedy line: three setup placements fill row 1, then a wide piece clears it.
     let last: OracleOutcome | null = null;
     for (let i = 0; i < 4; i += 1) {
       const move = oracle.chooseBestMove();
@@ -47,15 +47,15 @@ test.describe('Blocks — Blood/WASM gameplay', () => {
     expect(last).not.toBeNull();
     expect(last!.units).toBe(1);
     expect(last!.cleared).toBe(9);
-    expect(last!.gain).toBe(193);
-    expect(last!.score).toBe(204);
+    expect(last!.gain).toBe(194);
+    expect(last!.score).toBe(205);
     expect(last!.streak).toBe(1);
     expect(oracle.moves()).toBe(4);
     expect(oracle.totalUnits()).toBe(1);
 
     // HUD after the shatter
-    await expect(page.locator('.score-card__value')).toHaveText('204');
-    await expect(page.locator('.score-pop__gain')).toHaveText('+193');
+    await expect(page.locator('.score-card__value')).toHaveText('205');
+    await expect(page.locator('.score-pop__gain')).toHaveText('+194');
     await expect(page.locator('.streak-card__value')).toHaveText('×1');
     await expect(page.locator('.streak-card.is-hot')).toHaveCount(0);
     await expect(page.locator('.tray-slot.has-piece')).toHaveCount(2);
@@ -69,41 +69,41 @@ test.describe('Blocks — Blood/WASM gameplay', () => {
 
   test('back-to-back clears build a streak and pay the streak bonus', async ({ page }) => {
     const tracker = trackPageErrors(page);
-    const oracle = await openSeed(page, 4);
+    const oracle = await openSeed(page, 40);
 
     let streakMove: OracleOutcome | null = null;
-    for (let i = 0; i < 7; i += 1) {
+    for (let i = 0; i < 5; i += 1) {
       const move = oracle.chooseBestMove();
       expect(move, `greedy move ${i + 1}`).not.toBeNull();
       const outcome = await playMove(page, oracle, move!);
       await expectHud(page, oracle);
-      if (i === 5) {
+      if (i === 3) {
         // First clear of the run.
         expect(outcome.units).toBe(1);
         expect(outcome.streak).toBe(1);
         await expect(page.locator('.streak-card__value')).toHaveText('×1');
       }
-      if (i === 6) streakMove = outcome;
+      if (i === 4) streakMove = outcome;
     }
 
     expect(streakMove).not.toBeNull();
     expect(streakMove!.units).toBe(1);
     expect(streakMove!.streak).toBe(2);
     expect(streakMove!.bestStreak).toBe(2);
-    // 291 = 1 placement + 90 cells + 100 line + 100 streak (2nd consecutive clear)
-    expect(streakMove!.gain).toBe(291);
+    // 293 = 3 placement + 90 cells + 100 line + 100 streak (2nd consecutive clear)
+    expect(streakMove!.gain).toBe(293);
 
     await expect(page.locator('.streak-card')).toHaveClass(/is-hot/);
     await expect(page.locator('.streak-card__value')).toHaveText('×2');
     await expect(page.locator('.pop-tag--streak')).toHaveText('Streak ×2');
-    await expect(page.locator('.score-pop__gain')).toHaveText('+291');
+    await expect(page.locator('.score-pop__gain')).toHaveText('+293');
     expect(tracker.errors).toEqual([]);
     tracker.stop();
   });
 
   test('clearing two units at once triggers a combo and combo bonus', async ({ page }) => {
     const tracker = trackPageErrors(page);
-    const oracle = await openSeed(page, 362);
+    const oracle = await openSeed(page, 172);
 
     let combo: OracleOutcome | null = null;
     let comboMove: OracleMove | null = null;
@@ -118,14 +118,14 @@ test.describe('Blocks — Blood/WASM gameplay', () => {
       }
     }
 
-    expect(combo, 'seed 362 should produce a combo within 9 greedy moves').not.toBeNull();
+    expect(combo, 'seed 172 should produce a combo within 9 greedy moves').not.toBeNull();
     expect(combo!.units).toBe(2);
-    expect(combo!.gain).toBe(486);
+    expect(combo!.gain).toBe(459);
     expect(oracle.bestCombo()).toBe(2);
     expect(comboMove).not.toBeNull();
 
     await expect(page.locator('.pop-tag--combo')).toHaveText('Combo ×2');
-    await expect(page.locator('.score-pop__gain')).toHaveText('+486');
+    await expect(page.locator('.score-pop__gain')).toHaveText('+459');
     await expect(page.locator('.mini-stats dd').nth(1)).toHaveText('×2');
     expect(tracker.errors).toEqual([]);
     tracker.stop();
@@ -133,7 +133,7 @@ test.describe('Blocks — Blood/WASM gameplay', () => {
 
   test('supports drag-and-drop, rejects blocked drops, and Escape puts a piece back', async ({ page }) => {
     const tracker = trackPageErrors(page);
-    const oracle = await openSeed(page, 12345);
+    const oracle = await openSeed(page, 1);
 
     const firstMove = oracle.chooseBestMove()!;
     await playMoveWithDrag(page, firstMove);
@@ -176,7 +176,7 @@ test.describe('Blocks — Blood/WASM gameplay', () => {
 
   test('confirms before restarting and starts a clean game', async ({ page }) => {
     const tracker = trackPageErrors(page);
-    const oracle = await openSeed(page, 12345);
+    const oracle = await openSeed(page, 1);
     await playMove(page, oracle, oracle.chooseBestMove()!);
     await expectHud(page, oracle);
 
@@ -202,7 +202,7 @@ test.describe('Blocks — Blood/WASM gameplay', () => {
   });
 
   test('help dialog explains the rules, traps focus, and restores it on Escape', async ({ page }) => {
-    await openSeed(page, 12345);
+    await openSeed(page, 1);
     const trigger = page.locator('.header-link');
     await trigger.focus();
     await page.keyboard.press('Enter');
@@ -229,16 +229,16 @@ test.describe('Blocks — Blood/WASM gameplay', () => {
 
   test('keyboard-only play: 1 picks a piece, arrows move the preview, Enter places, Escape cancels', async ({ page }) => {
     const tracker = trackPageErrors(page);
-    const oracle = await openSeed(page, 12345);
+    const oracle = await openSeed(page, 1);
     const move = oracle.chooseBestMove()!;
-    // Seed 12345 opens with the U pentomino; its greedy first move is top-left (0, 0).
+    // Seed 1 opens with pieces whose greedy first move is the top-left corner (0, 0).
     expect({ slot: move.slot, row: move.row, col: move.col }).toEqual({ slot: 0, row: 0, col: 0 });
 
     await page.keyboard.press('1');
     await expect(page.locator('.tray-slot').nth(0)).toHaveClass(/is-active/);
     await expect(page.locator('.board-stage')).toBeFocused();
 
-    // A 3x2 piece starts centred at row 3, col 3 (0-based); walk it to the top-left corner.
+    // A 3x3-bbox piece starts centred at row 3, col 3 (0-based); walk it to the top-left corner.
     for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowUp');
     for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowLeft');
     await page.keyboard.press('Enter');
@@ -257,6 +257,36 @@ test.describe('Blocks — Blood/WASM gameplay', () => {
     await page.keyboard.press('Escape');
     await expect(page.locator('.tray-slot.is-active')).toHaveCount(0);
     await expect(page.locator('.score-card__value')).toHaveText('5');
+    expect(tracker.errors).toEqual([]);
+    tracker.stop();
+  });
+
+  test('pools 4/5-long bars and shows/places a 5-bar at the nearest edge anchor', async ({ page }) => {
+    const tracker = trackPageErrors(page);
+    const oracle = await openSeed(page, 38);
+    // Seed 38 opens with a vertical 5-bar (slot 1) and a horizontal 5-bar (slot 2).
+    await expect(page.locator('.tray-slot .tray-piece.is-span5')).toHaveCount(2);
+
+    // Hover well past the left edge while aiming a horizontal 5-bar at the bottom-left corner.
+    await page.locator('.tray-slot').nth(2).click();
+    const validCenter = await anchorPointFor(page, { row: 8, col: 0, w: 5, h: 1 });
+    const stage = await page.locator('.board-stage').boundingBox();
+    expect(stage).not.toBeNull();
+    const shiftedX = Math.max(stage!.x + 12, validCenter.x - 120);
+    await page.mouse.move(shiftedX, validCenter.y);
+    await page.waitForTimeout(140);
+    await page.mouse.click(shiftedX, validCenter.y);
+
+    const first = oracle.play({ slot: 2, row: 8, col: 0, w: 5, h: 1 });
+    expect(first.ok).toBe(true);
+    await expectHud(page, oracle);
+    await expect(page.locator('.score-card__value')).toHaveText('5');
+
+    // The vertical 5-bar still fits down the right-hand edge, rows 4..8.
+    await playMove(page, oracle, { slot: 1, row: 4, col: 8, w: 1, h: 5 });
+    await expectHud(page, oracle);
+    await expect(page.locator('.score-card__value')).toHaveText('10');
+    await expect(page.locator('.tray-piece.is-span5')).toHaveCount(0);
     expect(tracker.errors).toEqual([]);
     tracker.stop();
   });
@@ -281,7 +311,7 @@ test.describe('Blocks — Blood/WASM gameplay', () => {
     await page.addInitScript(() => {
       window.localStorage.setItem('cazh:blocks:best', '5');
     });
-    const oracle = await openSeed(page, 169);
+    const oracle = await openSeed(page, 53);
     await expect(page.locator('.score-card__foot strong')).toHaveText('5');
 
     let played = 0;
@@ -296,20 +326,20 @@ test.describe('Blocks — Blood/WASM gameplay', () => {
 
     expect(played).toBe(14);
     expect(oracle.gameOver()).toBe(true);
-    expect(oracle.score()).toBe(434);
+    expect(oracle.score()).toBe(236);
 
     const dialog = page.getByRole('dialog');
     await expect(dialog).toBeVisible({ timeout: 5_000 });
     await expect(dialog.getByRole('heading', { name: /Good run\./i })).toBeVisible();
     await expect(dialog.locator('.new-best')).toContainText('New personal best');
-    await expect(dialog.locator('.gameover__score strong')).toHaveText('434');
+    await expect(dialog.locator('.gameover__score strong')).toHaveText('236');
     await expect(dialog.locator('.gameover__stats dd').nth(0)).toHaveText(String(oracle.moves()));
     await expect(dialog.locator('.gameover__stats dd').nth(1)).toHaveText(
       oracle.bestCombo() >= 2 ? `×${oracle.bestCombo()}` : '—',
     );
     await expect(dialog.locator('.gameover__stats dd').nth(2)).toHaveText(`×${oracle.bestStreak()}`);
     await expect(dialog.locator('.gameover__stats dd').nth(3)).toHaveText(String(oracle.totalUnits()));
-    expect(await page.evaluate(() => window.localStorage.getItem('cazh:blocks:best'))).toBe('434');
+    expect(await page.evaluate(() => window.localStorage.getItem('cazh:blocks:best'))).toBe('236');
 
     // On a short landscape phone the modal itself must scroll so both actions stay reachable.
     await page.setViewportSize({ width: 844, height: 390 });
@@ -334,20 +364,20 @@ test.describe('Blocks — Blood/WASM gameplay', () => {
     await dialog.getByRole('button', { name: 'Play again' }).click();
     await expect(dialog).toHaveCount(0);
     await expect(page.locator('.score-card__value')).toHaveText('0');
-    await expect(page.locator('.score-card__foot strong')).toHaveText('434');
+    await expect(page.locator('.score-card__foot strong')).toHaveText('236');
     await expect(page.locator('.mini-stats dd').first()).toHaveText('0');
     await expect(page.locator('.tray-slot.has-piece')).toHaveCount(3);
 
     // Returning to the shelf reflects the saved best.
     await page.locator('.brand').click();
     await expect(page.locator('.game-card__title')).toHaveText('Blocks');
-    await expect(page.locator('.best-pill strong')).toHaveText('434');
+    await expect(page.locator('.best-pill strong')).toHaveText('236');
     expect(tracker.errors).toEqual([]);
     tracker.stop();
   });
 
   test('mute toggle persists across games in this browser', async ({ page }) => {
-    await openSeed(page, 12345);
+    await openSeed(page, 1);
     const soundButton = page.locator('.game-header__right .icon-btn').first();
     await expect(soundButton).toHaveAttribute('aria-label', 'Mute sound');
     await soundButton.click();

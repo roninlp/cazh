@@ -1,0 +1,6 @@
+Package {
+    name: "fruit_merge"
+    version: "0.1.0"
+    entry: "fruit_merge.main"
+    ffi: Ffi { symbols: ["cazh_fruit_*"] }
+}

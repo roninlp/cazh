@@ -1,0 +1,1404 @@
+namespace fruit_merge
+
+// Tests for the Fruit Merge rules engine. Helpers construct states directly so each rule can
+// be exercised in isolation; export functions are then driven through the same entry points
+// the host uses.
+
+priv fn blank_state() -> GameState {
+    GameState {
+        x: [0.0; 96],
+        y: [0.0; 96],
+        vx: [0.0; 96],
+        vy: [0.0; 96],
+        tier: [0; 96],
+        age: [0; 96],
+        count: 0,
+        rng: 1,
+        score: 0,
+        best_tier: 0,
+        merges: 0,
+        game_over: 0,
+        current: 0,
+        next: 0,
+        dropped: 0,
+        cooldown: 0,
+        overflow_ticks: 0,
+        pending_count: 0,
+        pending_x: [0.0; 256],
+        pending_y: [0.0; 256],
+        pending_tier: [0; 256],
+        pending_kind: [0; 256],
+        event_count: 0,
+        event_x: [0.0; 256],
+        event_y: [0.0; 256],
+        event_tier: [0; 256],
+        event_kind: [0; 256],
+    }
+}
+
+priv fn add_fruit(
+    mut g: GameState,
+    tier: u32,
+    x: f32,
+    y: f32,
+    vx: f32,
+    vy: f32,
+    age: u32,
+) -> u32 {
+    let i = g.count
+    g.x[i] = x
+    g.y[i] = y
+    g.vx[i] = vx
+    g.vy[i] = vy
+    g.tier[i] = tier.to_u8()
+    g.age[i] = age
+    g.count = i + 1
+    i
+}
+
+priv fn step_n(mut g: GameState, n: u32) {
+    for _ in 0..n {
+        advance(mut g)
+    }
+}
+
+priv fn approx(a: f32, b: f32, tol: f32) -> bool {
+    std.f32.abs(a - b) <= tol
+}
+
+@overflow(wrap)
+priv fn test_rng(mut s: u32) -> u32 {
+    let x = s
+    x ^= x << 13
+    x ^= x >> 17
+    x ^= x << 5
+    if x == 0 {
+        s = 0x1234567
+    } else {
+        s = x
+    }
+    s
+}
+
+// Every active fruit is finite, inside the walls and resting on or above the floor, with a
+// tier from the table and the matching radius.
+priv fn check_invariants(g: GameState) {
+    let n = g.count
+    assert n <= MAX_FRUITS
+    for i in 0..n {
+        let x = g.x[i]
+        let y = g.y[i]
+        let t = g.tier[i].to_u32()
+        let r = RADII[t]
+        assert t < TIER_COUNT
+        assert !std.f32.is_nan(x) && !std.f32.is_nan(y)
+        assert std.f32.abs(x) < 100000.0 && std.f32.abs(y) < 100000.0
+        assert x >= r - 0.01
+        assert x <= FIELD_W - r + 0.01
+        assert y <= FIELD_H - r + 0.01
+        assert y >= -2000.0
+    }
+    let d = g.overflow_ticks.to_f32() / OVERFLOW_LIMIT_STEPS.to_f32()
+    assert d >= 0.0 && d <= 1.0
+    assert g.best_tier <= TOP_TIER
+}
+
+priv fn check_event(g: GameState, k: u32) {
+    let kind = g.event_kind[k].to_u32()
+    let tier = g.event_tier[k].to_u32()
+    let ex = g.event_x[k]
+    let ey = g.event_y[k]
+    assert kind == 0 || kind == 1
+    if kind == 0 {
+        assert tier >= 1 && tier <= TOP_TIER
+    } else {
+        assert tier == TOP_TIER
+    }
+    assert !std.f32.is_nan(ex) && !std.f32.is_nan(ey)
+    assert ex >= 0.0 && ex <= FIELD_W
+    assert ey >= -100.0 && ey <= FIELD_H
+}
+
+// Alternating tiers 5,4,5,4,5,4 stacked vertically on the floor at x = 200 (radii 50 and 41
+// give a 91-unit pitch). The top fruit reaches y = 14, above the overflow line at y = 92.
+priv fn overflow_stack(age: u32) -> GameState {
+    let g = blank_state()
+    let tiers: [u32; 6] = [5, 4, 5, 4, 5, 4]
+    let ys: [f32; 6] = [510.0, 419.0, 328.0, 237.0, 146.0, 55.0]
+    for k: u32 in 0..6 {
+        let _ = add_fruit(mut g, tiers[k], 200.0, ys[k], 0.0, 0.0, age)
+    }
+    g
+}
+
+// ---------------------------------------------------------------------------
+// 1. Layout, reset and spawn queue
+// ---------------------------------------------------------------------------
+
+test "state size and tier table match the spec" {
+    let g = blank_state()
+    assert state_size() == std.mem.size_of<GameState>().to_u32()
+    assert state_size() > 0
+    assert tier_count() == 8
+    let expected: [f32; 8] = [15.0, 20.0, 26.0, 33.0, 41.0, 50.0, 60.0, 72.0]
+    for t: u32 in 0..8 {
+        assert tier_radius(g, t) == expected[t]
+        assert RADII[t] == expected[t]
+    }
+    assert tier_radius(g, 8) == 0.0
+    assert tier_radius(g, 9) == 0.0
+    assert tier_radius(g, 0xffffffff) == 0.0
+    let scores: [u32; 8] = [0, 10, 20, 40, 80, 160, 320, 640]
+    for n: u32 in 0..8 {
+        assert MERGE_SCORES[n] == scores[n]
+    }
+    assert POP_SCORE == 1000
+    assert MAX_FRUITS == 96
+    assert COOLDOWN_STEPS == 48
+    assert OLD_AGE_STEPS == 90
+    assert OVERFLOW_LIMIT_STEPS == 300
+}
+
+test "reset yields an empty field and a deterministic spawn queue" {
+    let g = blank_state()
+    let _ = add_fruit(mut g, 3, 100.0, 200.0, 10.0, -20.0, 77)
+    let _ = add_fruit(mut g, 4, 150.0, 220.0, 0.0, 0.0, 5)
+    g.score = 999
+    g.best_tier = 5
+    g.merges = 7
+    g.game_over = 1
+    g.dropped = 12
+    g.cooldown = 30
+    g.overflow_ticks = 150
+    push_event(mut g, 1.0, 2.0, 3, 0)
+    reset(mut g, 12345, 67890)
+    assert count(g) == 0
+    assert score(g) == 0
+    assert best_tier(g) == 0
+    assert merges(g) == 0
+    assert game_over(g) == 0
+    assert dropped(g) == 0
+    assert danger(g) == 0.0
+    assert can_drop(g) == 1
+    assert poll_events(mut g) == 0
+    assert current(g) <= 2
+    assert next(g) <= 2
+    assert g.rng != 0
+    assert g.cooldown == 0
+    assert g.overflow_ticks == 0
+    for i: u32 in 0..MAX_FRUITS {
+        assert fruit_tier(g, i) == 0
+        assert fruit_x(g, i) == 0.0
+        assert fruit_y(g, i) == 0.0
+        assert fruit_radius(g, i) == 0.0
+    }
+    for k: u32 in 0..MAX_EVENTS {
+        assert event_x(g, k) == 0.0
+        assert event_tier(g, k) == 0
+        assert event_kind(g, k) == 0
+    }
+
+    // Same seed reproduces the same queue and RNG, including after a previous game.
+    let a = blank_state()
+    reset(mut a, 555, 777)
+    let b = blank_state()
+    let _ = add_fruit(mut b, 2, 50.0, 60.0, 0.0, 0.0, 3)
+    b.score = 42
+    reset(mut b, 555, 777)
+    assert current(a) == current(b)
+    assert next(a) == next(b)
+    assert a.rng == b.rng
+    let c0 = current(a)
+    let n0 = next(a)
+    let r0 = a.rng
+    reset(mut a, 555, 777)
+    assert current(a) == c0 && next(a) == n0 && a.rng == r0
+
+    // A zero seed still gives a live RNG and a valid queue.
+    let z = blank_state()
+    reset(mut z, 0, 0)
+    assert z.rng != 0
+    assert current(z) <= 2 && next(z) <= 2
+}
+
+test "spawn tiers follow the 50/32/18 weights" {
+    let g = blank_state()
+    reset(mut g, 99, 100)
+    let c0: u32 = 0
+    let c1: u32 = 0
+    let c2: u32 = 0
+    let draws: u32 = 20000
+    for _ in 0..draws {
+        let t = random_tier(mut g)
+        if t == 0 {
+            c0 += 1
+        } else if t == 1 {
+            c1 += 1
+        } else if t == 2 {
+            c2 += 1
+        } else {
+            assert false
+        }
+    }
+    assert c0 + c1 + c2 == draws
+    // Expected 10000 / 6400 / 3600; sigma is about 70, so +-300 is > 4 sigma.
+    assert c0 > 9700 && c0 < 10300
+    assert c1 > 6100 && c1 < 6700
+    assert c2 > 3300 && c2 < 3900
+
+    // reset's current/next draws come from the same table.
+    let r0: u32 = 0
+    let r1: u32 = 0
+    let r2: u32 = 0
+    let resets: u32 = 3000
+    for s: u32 in 0..resets {
+        let h = blank_state()
+        reset(mut h, s * 31 + 1, s * 17 + 5)
+        let cur = current(h)
+        let nxt = next(h)
+        assert cur <= 2 && nxt <= 2
+        if cur == 0 {
+            r0 += 1
+        } else if cur == 1 {
+            r1 += 1
+        } else {
+            r2 += 1
+        }
+        if nxt == 0 {
+            r0 += 1
+        } else if nxt == 1 {
+            r1 += 1
+        } else {
+            r2 += 1
+        }
+    }
+    // 6000 queue slots: expected 3000 / 1920 / 1080, sigma ~ 39.
+    assert r0 + r1 + r2 == resets * 2
+    assert r0 > 2820 && r0 < 3180
+    assert r1 > 1780 && r1 < 2060
+    assert r2 > 950 && r2 < 1210
+}
+
+// ---------------------------------------------------------------------------
+// 2. Dropping: clamping, queue advance, cooldown
+// ---------------------------------------------------------------------------
+
+test "drop spawns at clamped x and y = -radius and advances the queue" {
+    let g = blank_state()
+
+    // Normal x is kept as given.
+    reset(mut g, 11, 22)
+    let t0 = current(g)
+    let n0 = next(g)
+    let r0 = RADII[t0]
+    assert drop(mut g, 250.0) == 1
+    assert count(g) == 1
+    assert dropped(g) == 1
+    assert fruit_x(g, 0) == 250.0
+    assert fruit_y(g, 0) == -r0
+    assert fruit_radius(g, 0) == r0
+    assert fruit_tier(g, 0) == t0
+    assert current(g) == n0
+    assert next(g) <= 2
+    assert best_tier(g) == t0
+    assert score(g) == 0 && merges(g) == 0
+    assert game_over(g) == 0
+
+    // Far left clamps to x = radius.
+    reset(mut g, 11, 22)
+    let rl = RADII[current(g)]
+    assert drop(mut g, -100.0) == 1
+    assert fruit_x(g, 0) == rl
+    assert fruit_y(g, 0) == -rl
+
+    // Far right clamps to x = W - radius.
+    reset(mut g, 11, 22)
+    let rr = RADII[current(g)]
+    assert drop(mut g, 1.0e6) == 1
+    assert fruit_x(g, 0) == FIELD_W - rr
+    assert fruit_y(g, 0) == -rr
+
+    // x = 0 clamps to the left wall.
+    reset(mut g, 11, 22)
+    assert drop(mut g, 0.0) == 1
+    assert fruit_x(g, 0) == RADII[fruit_tier(g, 0)]
+    assert fruit_x(g, 0) == fruit_radius(g, 0)
+
+    // +inf / -inf clamp to the walls.
+    reset(mut g, 11, 22)
+    let ri = RADII[current(g)]
+    assert drop(mut g, std.f32.INFINITY) == 1
+    assert fruit_x(g, 0) == FIELD_W - ri
+    step_n(mut g, COOLDOWN_STEPS)
+    assert drop(mut g, std.f32.NEG_INFINITY) == 1
+    assert fruit_x(g, 1) == fruit_radius(g, 1)
+
+    // NaN falls back to the centre of the field.
+    reset(mut g, 11, 22)
+    assert drop(mut g, std.f32.NAN) == 1
+    assert fruit_x(g, 0) == 200.0
+    assert fruit_y(g, 0) == -fruit_radius(g, 0)
+    assert can_drop(g) == 0
+}
+
+test "drop enforces a 0.4 s cooldown" {
+    let g = blank_state()
+    reset(mut g, 4242, 777)
+    let cur = current(g)
+    let nxt = next(g)
+    let r1 = RADII[cur]
+    assert drop(mut g, 120.0) == 1
+    let rng_after = g.rng
+    let next_after = next(g)
+    assert can_drop(g) == 0
+    // Rejected while cooling down: nothing changes, no RNG consumed, queue intact.
+    assert drop(mut g, 300.0) == 0
+    assert count(g) == 1
+    assert dropped(g) == 1
+    assert current(g) == nxt
+    assert next(g) == next_after
+    assert g.rng == rng_after
+    assert fruit_x(g, 0) == 120.0
+    assert fruit_y(g, 0) == -r1
+
+    // 47 steps = 0.3917 s: still cooling down.
+    step_n(mut g, 47)
+    assert can_drop(g) == 0
+    assert drop(mut g, 300.0) == 0
+    assert count(g) == 1
+    assert dropped(g) == 1
+
+    // 48th step = 0.4 s: ready again.
+    step(mut g)
+    assert can_drop(g) == 1
+    assert drop(mut g, 300.0) == 1
+    assert count(g) == 2
+    assert dropped(g) == 2
+    assert can_drop(g) == 0
+    assert fruit_x(g, 1) == 300.0
+    assert fruit_y(g, 1) == -fruit_radius(g, 1)
+    assert current(g) == next_after
+    // The cooldown restarts on every successful drop.
+    step_n(mut g, 47)
+    assert can_drop(g) == 0
+    step(mut g)
+    assert can_drop(g) == 1
+}
+
+test "drop is rejected when the field is full or the game is over" {
+    let g = blank_state()
+    reset(mut g, 31337, 5)
+    // Fill all 96 slots directly.
+    for k: u32 in 0..MAX_FRUITS {
+        let col = k % 12
+        let row = k / 12
+        let _ = add_fruit(mut g, 0, 20.0 + col.to_f32() * 32.0, 30.0 + row.to_f32() * 34.0, 0.0, 0.0, 0)
+    }
+    assert count(g) == 96
+    assert can_drop(g) == 0
+    let cur = current(g)
+    let rng_before = g.rng
+    assert drop(mut g, 200.0) == 0
+    assert count(g) == 96
+    assert dropped(g) == 0
+    assert current(g) == cur
+    assert g.rng == rng_before
+    // One free slot is enough to drop again.
+    g.count = 95
+    assert can_drop(g) == 1
+    assert drop(mut g, 200.0) == 1
+    assert count(g) == 96
+    assert dropped(g) == 1
+    assert can_drop(g) == 0
+
+    // Game over blocks dropping even with room.
+    let o = blank_state()
+    reset(mut o, 8, 9)
+    o.game_over = 1
+    assert can_drop(o) == 0
+    assert drop(mut o, 200.0) == 0
+    assert count(o) == 0
+    assert dropped(o) == 0
+    assert game_over(o) == 1
+}
+
+// ---------------------------------------------------------------------------
+// 3. Falling, resting and containment
+// ---------------------------------------------------------------------------
+
+test "a dropped fruit falls under gravity and settles on the floor" {
+    let g = blank_state()
+    reset(mut g, 2024, 7)
+    let tier = current(g)
+    let r = RADII[tier]
+    assert drop(mut g, 200.0) == 1
+    assert fruit_y(g, 0) == -r
+    let y_start = fruit_y(g, 0)
+
+    // First step: gravity 1800 * dt = 15 units/s, damped by 0.999, moved by dt.
+    step(mut g)
+    let y1 = fruit_y(g, 0)
+    assert y1 > y_start
+    assert approx(y1, y_start + 15.0 * 0.999 / 120.0, 0.0001)
+    assert fruit_x(g, 0) == 200.0
+
+    // Monotonic fall, never below the floor, until it lands and rests.
+    let prev_y = y1
+    let rest_step: u32 = 0
+    for k: u32 in 2..=420 {
+        step(mut g)
+        let y = fruit_y(g, 0)
+        assert !std.f32.is_nan(y)
+        assert y <= FIELD_H - r + 0.001
+        assert fruit_x(g, 0) == 200.0
+        if rest_step == 0 {
+            if y <= prev_y {
+                rest_step = k
+            }
+        }
+        prev_y = y
+    }
+    // It landed well before 2 s and is at rest on the floor.
+    assert rest_step > 60 && rest_step < 200
+    assert approx(fruit_y(g, 0), FIELD_H - r, 0.0005)
+    let landed = fruit_y(g, 0)
+    // The landing bounce is modest: never more than 25 units above the resting point.
+    step_n(mut g, 240)
+    assert approx(fruit_y(g, 0), landed, 0.0005)
+    // Still one fruit, no score, no danger (the fruit fell below the line long ago).
+    assert count(g) == 1
+    assert score(g) == 0
+    assert danger(g) == 0.0
+    assert game_over(g) == 0
+
+    // Measure the actual bounce height around the landing step: replay and record the
+    // lowest point reached after the first floor contact.
+    let b = blank_state()
+    reset(mut b, 2024, 7)
+    assert drop(mut b, 200.0) == 1
+    let touched = false
+    let lowest_after: f32 = FIELD_H
+    for _ in 0..420 {
+        step(mut b)
+        let y = fruit_y(b, 0)
+        if y >= FIELD_H - r - 0.001 {
+            touched = true
+        }
+        if touched && y + r < lowest_after {
+            lowest_after = y + r
+        }
+    }
+    assert touched
+    // Bounce lift is at most ~8 units with floor restitution 0.12; allow a generous 25.
+    assert lowest_after >= FIELD_H - 25.0
+}
+
+test "side walls and the floor contain fruits under motion" {
+    // Left wall bounce.
+    let a = blank_state()
+    let _ = add_fruit(mut a, 0, 5.0, 300.0, -300.0, 0.0, 0)
+    step(mut a)
+    assert fruit_x(a, 0) == 15.0
+    // Incoming speed is damped by air drag (0.999) before the wall impulse.
+    assert approx(a.vx[0], 300.0 * 0.999 * 0.2, 0.001)
+    assert fruit_y(a, 0) > 300.0
+
+    // Right wall bounce.
+    let b = blank_state()
+    let _ = add_fruit(mut b, 1, 395.0, 300.0, 300.0, 0.0, 0)
+    step(mut b)
+    assert fruit_x(b, 0) == FIELD_W - 20.0
+    assert approx(b.vx[0], -300.0 * 0.999 * 0.2, 0.001)
+
+    // Floor bounce: incoming speed 800 -> rebounds upward at 12% (96 units/s).
+    let c = blank_state()
+    let _ = add_fruit(mut c, 2, 200.0, 532.0, 0.0, 800.0, 0)
+    step(mut c)
+    assert approx(fruit_y(c, 0), FIELD_H - 26.0, 0.001)
+    assert c.vy[0] < 0.0
+    assert approx(c.vy[0], -(800.0 + 15.0) * 0.999 * 0.12, 0.5)
+
+    // Slow contact (well under the 40 units/s rest threshold) is absorbed, not bounced.
+    let d = blank_state()
+    let _ = add_fruit(mut d, 0, 200.0, FIELD_H - 15.0 - 0.05, 0.0, 20.0, 0)
+    step(mut d)
+    assert approx(fruit_y(d, 0), FIELD_H - 15.0, 0.001)
+    assert d.vy[0] == 0.0
+
+    // A mixed pile under fast motion never escapes the field.
+    let e = blank_state()
+    let tiers: [u32; 6] = [0, 2, 4, 1, 3, 5]
+    let xs: [f32; 6] = [30.0, 120.0, 220.0, 330.0, 380.0, 60.0]
+    let ys: [f32; 6] = [100.0, 200.0, 40.0, 300.0, 150.0, 250.0]
+    let vxs: [f32; 6] = [-900.0, 700.0, -400.0, 1200.0, 600.0, -1500.0]
+    let vys: [f32; 6] = [1500.0, -300.0, 2200.0, 900.0, 2400.0, 1800.0]
+    for k: u32 in 0..6 {
+        let _ = add_fruit(mut e, tiers[k], xs[k], ys[k], vxs[k], vys[k], 0)
+    }
+    for _ in 0..600 {
+        step(mut e)
+        check_invariants(e)
+    }
+    assert count(e) == 6
+    assert game_over(e) == 0
+}
+
+test "a full field of 96 fruits stays contained and settles" {
+    let g = blank_state()
+    reset(mut g, 96, 96)
+    // 12 x 8 grid with 32 x 34 spacing (larger than the biggest spawn diameter, 52) and
+    // cycling tiers 0/1/2 so the grid starts with no overlapping or identical neighbours
+    // in a row.
+    for k: u32 in 0..96 {
+        let col = k % 12
+        let row = k / 12
+        let tier = (col + row * 2) % 3
+        let _ = add_fruit(mut g, tier, 20.0 + col.to_f32() * 32.0, 40.0 + row.to_f32() * 34.0, 0.0, 0.0, 0)
+    }
+    assert count(g) == 96
+    assert can_drop(g) == 0
+    assert drop(mut g, 200.0) == 0
+    assert count(g) == 96
+    for _ in 0..720 {
+        step(mut g)
+        check_invariants(g)
+    }
+    // The block fell onto the floor, merged down substantially, and every surviving fruit
+    // is at rest: none of them moves more than a hair over the following 60 steps.
+    assert count(g) < 96
+    assert score(g) > 0
+    assert merges(g) > 0
+    let before_x: [f32; 96] = g.x
+    let before_y: [f32; 96] = g.y
+    let before_n = count(g)
+    step_n(mut g, 60)
+    assert count(g) == before_n
+    for i in 0..before_n {
+        assert approx(fruit_x(g, i), before_x[i], 0.05)
+        assert approx(fruit_y(g, i), before_y[i], 0.05)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 4. Merges and pops
+// ---------------------------------------------------------------------------
+
+test "identical touching fruits merge at the midpoint and pay 10" {
+    let g = blank_state()
+    let _ = add_fruit(mut g, 0, 100.0, 400.0, 0.0, 0.0, 30)
+    let _ = add_fruit(mut g, 0, 129.0, 400.0, 0.0, 0.0, 30)
+    step(mut g)
+    assert count(g) == 1
+    assert fruit_tier(g, 0) == 1
+    assert fruit_radius(g, 0) == 20.0
+    // Midpoint x is exact; y includes the single gravity step of both parents (0.124875).
+    assert approx(fruit_x(g, 0), 114.5, 0.0001)
+    assert approx(fruit_y(g, 0), 400.0 + 15.0 * 0.999 / 120.0, 0.0001)
+    assert score(g) == 10
+    assert merges(g) == 1
+    assert best_tier(g) == 1
+    assert game_over(g) == 0
+    assert dropped(g) == 0
+
+    // Modest upward bounce, bounded.
+    assert g.vy[0] < 0.0
+    assert g.vy[0] >= -260.0
+    assert g.vx[0] == 0.0
+    let merged_y = fruit_y(g, 0)
+    let min_y = merged_y
+    for _ in 0..300 {
+        step(mut g)
+        let y = fruit_y(g, 0)
+        if y < min_y {
+            min_y = y
+        }
+    }
+    // The bounce lifts the new fruit by well under 5 units.
+    assert min_y > merged_y - 5.0
+    assert min_y < merged_y
+    // And it ends up resting on the floor at its new radius.
+    assert approx(fruit_y(g, 0), FIELD_H - 20.0, 0.001)
+    assert count(g) == 1
+    assert score(g) == 10
+
+    // Exactly one merge event survives the first step: kind 0, resulting tier 1.
+    let ev = poll_events(mut g)
+    assert ev == 1
+    assert event_kind(g, 0) == 0
+    assert event_tier(g, 0) == 1
+    assert event_x(g, 0) == 114.5
+    assert approx(event_y(g, 0), 400.0 + 15.0 * 0.999 / 120.0, 0.0001)
+    // The event position is the new fruit's position right after merging.
+    assert event_x(g, 0) > 0.0
+    // Polling clears the batch.
+    assert poll_events(mut g) == 0
+    assert event_x(g, 0) == 0.0
+    assert event_y(g, 0) == 0.0
+    assert event_tier(g, 0) == 0
+    assert event_kind(g, 0) == 0
+}
+
+test "merge contact tolerance accepts touch and rejects clear gaps" {
+    // Gap of 0.2 units (inside the 0.5 tolerance): touching fruits merge.
+    let a = blank_state()
+    let _ = add_fruit(mut a, 0, 100.0, 300.0, 0.0, 0.0, 0)
+    let _ = add_fruit(mut a, 0, 130.2, 300.0, 0.0, 0.0, 0)
+    step(mut a)
+    assert count(a) == 1
+    assert fruit_tier(a, 0) == 1
+    assert score(a) == 10
+    assert poll_events(mut a) == 1
+
+    // Gap of 1 unit: both fall together without touching, so they never merge.
+    let b = blank_state()
+    let _ = add_fruit(mut b, 0, 100.0, 300.0, 0.0, 0.0, 0)
+    let _ = add_fruit(mut b, 0, 131.0, 300.0, 0.0, 0.0, 0)
+    for _ in 0..120 {
+        step(mut b)
+    }
+    assert count(b) == 2
+    assert fruit_tier(b, 0) == 0 && fruit_tier(b, 1) == 0
+    assert score(b) == 0
+    assert merges(b) == 0
+    assert poll_events(mut b) == 0
+    // Both rest on the floor, side by side, still 1 unit apart horizontally.
+    assert approx(fruit_y(b, 0), FIELD_H - 15.0, 0.001)
+    assert approx(fruit_y(b, 1), FIELD_H - 15.0, 0.001)
+    assert approx(fruit_x(b, 1) - fruit_x(b, 0), 31.0, 0.2)
+}
+
+test "non-identical fruits never merge" {
+    // Every adjacent tier pair overlapping at the same spot separates without merging.
+    for t: u32 in 0..7 {
+        let g = blank_state()
+        let _ = add_fruit(mut g, t, 200.0, 300.0, 0.0, 0.0, 0)
+        let _ = add_fruit(mut g, t + 1, 202.0, 300.0, 0.0, 0.0, 0)
+        step(mut g)
+        assert count(g) == 2
+        assert score(g) == 0
+        assert merges(g) == 0
+        assert best_tier(g) == 0
+        assert poll_events(mut g) == 0
+        let seen_lo = false
+        let seen_hi = false
+        for i: u32 in 0..2 {
+            let ft = fruit_tier(g, i)
+            if ft == t {
+                seen_lo = true
+            }
+            if ft == t + 1 {
+                seen_hi = true
+            }
+        }
+        assert seen_lo && seen_hi
+        let rsum = RADII[t] + RADII[t + 1]
+        let dx = fruit_x(g, 1) - fruit_x(g, 0)
+        let dy = fruit_y(g, 1) - fruit_y(g, 0)
+        let d = std.f32.sqrt(dx * dx + dy * dy)
+        assert d >= rsum - 0.05
+        check_invariants(g)
+    }
+
+    // Identical tiers far apart do not merge either.
+    let f = blank_state()
+    let _ = add_fruit(mut f, 2, 80.0, 200.0, 0.0, 0.0, 0)
+    let _ = add_fruit(mut f, 2, 320.0, 200.0, 0.0, 0.0, 0)
+    for _ in 0..180 {
+        step(mut f)
+    }
+    assert count(f) == 2
+    assert score(f) == 0
+    assert poll_events(mut f) == 0
+    // They settled into separate corners of the floor.
+    assert fruit_x(f, 0) < 100.0 && fruit_x(f, 1) > 300.0
+    assert approx(fruit_y(f, 0), FIELD_H - 26.0, 0.001)
+    assert approx(fruit_y(f, 1), FIELD_H - 26.0, 0.001)
+}
+
+test "every merge tier pays 2^(n-1)*10 with a merge event" {
+    let expected: [u32; 8] = [0, 10, 20, 40, 80, 160, 320, 640]
+    for n: u32 in 1..=7 {
+        let g = blank_state()
+        let t = n - 1
+        let r = RADII[t]
+        // Centers 1 unit inside contact so they are overlapping yet clear of the walls.
+        let _ = add_fruit(mut g, t, 150.0, 300.0, 0.0, 0.0, 0)
+        let _ = add_fruit(mut g, t, 150.0 + 2.0 * r - 1.0, 300.0, 0.0, 0.0, 0)
+        step(mut g)
+        assert count(g) == 1
+        assert fruit_tier(g, 0) == n
+        assert fruit_radius(g, 0) == RADII[n]
+        assert score(g) == expected[n]
+        assert score(g) == 10 * (1 << (n - 1))
+        assert merges(g) == 1
+        assert best_tier(g) == n
+        assert game_over(g) == 0
+        let mx = 150.0 + (2.0 * r - 1.0) * 0.5
+        // The merged fruit sits at the midpoint (x exact; y shifted by the gravity step).
+        assert approx(fruit_x(g, 0), mx, 0.0001)
+        assert approx(fruit_y(g, 0), 300.0 + 15.0 * 0.999 / 120.0, 0.0001)
+        let ev = poll_events(mut g)
+        assert ev == 1
+        assert event_kind(g, 0) == 0
+        assert event_tier(g, 0) == n
+        assert event_x(g, 0) == fruit_x(g, 0)
+        assert event_y(g, 0) == fruit_y(g, 0)
+        assert poll_events(mut g) == 0
+    }
+}
+
+test "two tier-7 fruits pop away for 1000" {
+    let g = blank_state()
+    g.best_tier = 7
+    let _ = add_fruit(mut g, 7, 150.0, 400.0, 0.0, 0.0, 40)
+    let _ = add_fruit(mut g, 7, 250.0, 400.0, 0.0, 0.0, 40)
+    step(mut g)
+    assert count(g) == 0
+    assert score(g) == 1000
+    assert merges(g) == 0
+    assert best_tier(g) == 7
+    assert game_over(g) == 0
+    let ev = poll_events(mut g)
+    assert ev == 1
+    assert event_kind(g, 0) == 1
+    assert event_tier(g, 0) == 7
+    assert approx(event_x(g, 0), 200.0, 0.0001)
+    assert approx(event_y(g, 0), 400.0 + 15.0 * 0.999 / 120.0, 0.0001)
+    assert poll_events(mut g) == 0
+    // Nothing left to step.
+    step_n(mut g, 30)
+    assert count(g) == 0
+    assert score(g) == 1000
+
+    // A lone tier-7 never pops; a tier-7 next to a tier-6 does not merge or pop.
+    let h = blank_state()
+    h.best_tier = 7
+    let _ = add_fruit(mut h, 7, 150.0, 400.0, 0.0, 0.0, 0)
+    let _ = add_fruit(mut h, 6, 260.0, 400.0, 0.0, 0.0, 0)
+    for _ in 0..60 {
+        step(mut h)
+    }
+    assert count(h) == 2
+    assert score(h) == 0
+    assert merges(h) == 0
+    assert poll_events(mut h) == 0
+}
+
+test "three-fruit chain merges into tier 2 in a single step" {
+    // A and B (tier 0) sit side by side; C (tier 1) rests in the notch on top of both.
+    // 35^2 - 15^2 = 1000, so C sits sqrt(1000) above the A/B center line.
+    let g = blank_state()
+    let _ = add_fruit(mut g, 0, 170.0, 400.0, 0.0, 0.0, 0)
+    let _ = add_fruit(mut g, 0, 200.0, 400.0, 0.0, 0.0, 0)
+    let _ = add_fruit(mut g, 1, 185.0, 400.0 - 31.622776, 0.0, 0.0, 0)
+    assert count(g) == 3
+    step(mut g)
+    assert count(g) == 1
+    assert fruit_tier(g, 0) == 2
+    assert fruit_radius(g, 0) == 26.0
+    assert score(g) == 30
+    assert merges(g) == 2
+    assert best_tier(g) == 2
+    assert approx(fruit_x(g, 0), 185.0, 0.001)
+    let ev = poll_events(mut g)
+    assert ev == 2
+    assert event_kind(g, 0) == 0 && event_tier(g, 0) == 1
+    assert event_kind(g, 1) == 0 && event_tier(g, 1) == 2
+    // Both events carry the midpoint of the fruit that was created.
+    assert approx(event_x(g, 0), 185.0, 0.001)
+    assert event_x(g, 1) == fruit_x(g, 0)
+    assert event_y(g, 1) == fruit_y(g, 0)
+    // Second event sits above the first (C was stacked on top).
+    assert event_y(g, 1) < event_y(g, 0)
+    assert poll_events(mut g) == 0
+}
+
+test "chain merge can finish with a tier-7 pop" {
+    // Two tier-6 fruits touch side by side; an existing tier-7 sits directly above their
+    // midpoint (132 units up, clear of both tier-6 fruits by 145 units).
+    let g = blank_state()
+    g.best_tier = 7
+    let _ = add_fruit(mut g, 6, 140.0, 400.0, 0.0, 0.0, 0)
+    let _ = add_fruit(mut g, 6, 260.0, 400.0, 0.0, 0.0, 0)
+    let _ = add_fruit(mut g, 7, 200.0, 268.0, 0.0, 0.0, 0)
+    step(mut g)
+    assert count(g) == 0
+    assert score(g) == 640 + 1000
+    assert merges(g) == 1
+    assert best_tier(g) == 7
+    let ev = poll_events(mut g)
+    assert ev == 2
+    assert event_kind(g, 0) == 0 && event_tier(g, 0) == 7
+    assert event_kind(g, 1) == 1 && event_tier(g, 1) == 7
+    assert approx(event_x(g, 0), 200.0, 0.001)
+    assert approx(event_y(g, 0), 400.0 + 15.0 * 0.999 / 120.0, 0.001)
+    // The pop happens at the midpoint between the new tier-7 and the old one.
+    assert approx(event_x(g, 1), 200.0, 0.001)
+    assert event_y(g, 1) < event_y(g, 0)
+    assert poll_events(mut g) == 0
+}
+
+test "four-fruit cascade merges three times in one step" {
+    // A and B (tier 0) sit side by side with C (tier 1) in the notch on top of both, so
+    // A+B -> tier 1 at (185, ~400) touches C and becomes tier 2 at (185, ~384). A tier-2
+    // fruit parked 50 units to the right (clear of A/B/C, within the 52-unit contact
+    // distance of the fresh tier-2) is then pulled into the cascade: tier 3.
+    let g = blank_state()
+    let _ = add_fruit(mut g, 0, 170.0, 400.0, 0.0, 0.0, 0)
+    let _ = add_fruit(mut g, 0, 200.0, 400.0, 0.0, 0.0, 0)
+    let _ = add_fruit(mut g, 1, 185.0, 400.0 - 31.622776, 0.0, 0.0, 0)
+    // Tier 2 (r 26) to the right: clear of the tier-0 pair and tier-1 (checked below), and
+    // within reach of the tier-2 (r 26) that appears at (185, 384.3): 50 < 52.
+    let _ = add_fruit(mut g, 2, 235.0, 384.4, 0.0, 0.0, 0)
+    step(mut g)
+    assert count(g) == 1
+    assert fruit_tier(g, 0) == 3
+    assert fruit_radius(g, 0) == 33.0
+    assert score(g) == 10 + 20 + 40
+    assert merges(g) == 3
+    assert best_tier(g) == 3
+    let ev = poll_events(mut g)
+    assert ev == 3
+    assert event_tier(g, 0) == 1 && event_kind(g, 0) == 0
+    assert event_tier(g, 1) == 2 && event_kind(g, 1) == 0
+    assert event_tier(g, 2) == 3 && event_kind(g, 2) == 0
+    assert poll_events(mut g) == 0
+    check_invariants(g)
+}
+
+// ---------------------------------------------------------------------------
+// 5. Overflow timer and game over
+// ---------------------------------------------------------------------------
+
+test "overflow timer builds for old fruits above the line and ends the game at 2.5 s" {
+    let g = overflow_stack(OLD_AGE_STEPS)
+    // Sanity: the top fruit is above the overflow line, the stack is otherwise valid.
+    let top_tier = fruit_tier(g, 5)
+    assert fruit_y(g, 5) - RADII[top_tier] < OVERFLOW_Y
+    assert fruit_y(g, 4) - RADII[fruit_tier(g, 4)] > OVERFLOW_Y
+    assert danger(g) == 0.0
+
+    step(mut g)
+    assert count(g) == 6
+    assert approx(danger(g), 1.0 / 300.0, 0.000001)
+    assert game_over(g) == 0
+
+    // 298 more steps: 299 ticks accumulated, still alive and below full danger.
+    for _ in 0..298 {
+        step(mut g)
+        assert game_over(g) == 0
+    }
+    assert approx(danger(g), 299.0 / 300.0, 0.000001)
+    assert g.overflow_ticks == 299
+
+    // Tick 300 completes 2.5 s of overflow: game over, danger pinned at 1.
+    step(mut g)
+    assert game_over(g) == 1
+    assert danger(g) == 1.0
+    assert g.overflow_ticks == 300
+    assert count(g) == 6
+
+    // Frozen after game over: stepping changes nothing and dropping is refused.
+    let x0 = fruit_x(g, 0)
+    let y0 = fruit_y(g, 0)
+    let top_y = fruit_y(g, 5)
+    let rng_before = g.rng
+    assert can_drop(g) == 0
+    assert drop(mut g, 200.0) == 0
+    assert count(g) == 6
+    step_n(mut g, 120)
+    assert count(g) == 6
+    assert fruit_x(g, 0) == x0
+    assert fruit_y(g, 0) == y0
+    assert fruit_y(g, 5) == top_y
+    assert score(g) == 0
+    assert danger(g) == 1.0
+    assert g.overflow_ticks == 300
+    assert g.rng == rng_before
+    assert game_over(g) == 1
+    // The stack really was stable through the whole countdown: the top stayed above y=92.
+    assert top_y - RADII[top_tier] < OVERFLOW_Y
+}
+
+test "young fruits above the line are safe until 0.75 s" {
+    let g = overflow_stack(0)
+    // 89 steps: everybody is 89 ticks old, one tick short of the 0.75 s grace.
+    step_n(mut g, OLD_AGE_STEPS - 1)
+    assert danger(g) == 0.0
+    assert g.overflow_ticks == 0
+    assert game_over(g) == 0
+    assert count(g) == 6
+
+    // 90th step: fruits are now 0.75 s old, overflow starts accumulating.
+    step(mut g)
+    assert approx(danger(g), 1.0 / 300.0, 0.000001)
+    assert game_over(g) == 0
+    // Game over lands 299 steps later (90 + 299 = 389 steps from the start).
+    step_n(mut g, 298)
+    assert game_over(g) == 0
+    assert approx(danger(g), 299.0 / 300.0, 0.000001)
+    step(mut g)
+    assert game_over(g) == 1
+    assert danger(g) == 1.0
+}
+
+test "a fruit becomes dangerous only once it is old enough" {
+    // One young fruit parked above the line (zero gravity by hand would be cheating, so
+    // hold it in place with count manipulation each step: it is re-positioned directly).
+    let g = blank_state()
+    let _ = add_fruit(mut g, 0, 200.0, 50.0, 0.0, 0.0, 0)
+    // Fresh fruit above the line: not dangerous yet.
+    step(mut g)
+    assert danger(g) == 0.0
+    // Age it to 89 ticks while keeping it above the line: still safe.
+    for _ in 0..88 {
+        g.y[0] = 50.0
+        g.vy[0] = 0.0
+        step(mut g)
+        assert danger(g) == 0.0
+        assert g.age[0] < OLD_AGE_STEPS
+    }
+    assert g.age[0] == 89
+    // One more step reaches 90 ticks: danger starts.
+    g.y[0] = 50.0
+    g.vy[0] = 0.0
+    step(mut g)
+    assert g.age[0] == 90
+    assert approx(danger(g), 1.0 / 300.0, 0.000001)
+    // A slightly lower old fruit whose top is exactly at the line is not dangerous
+    // (rule is y - r < 92, strictly above).
+    g.y[0] = OVERFLOW_Y + 15.0
+    g.vy[0] = 0.0
+    step(mut g)
+    assert danger(g) == 0.0
+    assert g.overflow_ticks == 0
+    // Just above the line again: danger resumes from zero.
+    g.y[0] = OVERFLOW_Y + 15.0 - 0.5
+    g.vy[0] = 0.0
+    step(mut g)
+    assert approx(danger(g), 1.0 / 300.0, 0.000001)
+}
+
+test "overflow timer resets when the danger clears" {
+    let g = overflow_stack(OLD_AGE_STEPS)
+    step_n(mut g, 60)
+    assert approx(danger(g), 60.0 / 300.0, 0.000001)
+    assert game_over(g) == 0
+
+    // Remove the two top fruits: the new top (tier 4 at y ~ 237) is below the line.
+    g.count = 4
+    assert fruit_y(g, 3) - RADII[fruit_tier(g, 3)] > OVERFLOW_Y
+    step(mut g)
+    assert danger(g) == 0.0
+    assert g.overflow_ticks == 0
+    assert game_over(g) == 0
+    // The timer stays cleared; the game continues.
+    step_n(mut g, 600)
+    assert danger(g) == 0.0
+    assert game_over(g) == 0
+    assert count(g) == 4
+
+    // Building danger again starts from zero and still ends the game after 2.5 s.
+    let h = overflow_stack(OLD_AGE_STEPS - 45)
+    step_n(mut h, 45)
+    assert approx(danger(h), 1.0 / 300.0, 0.000001)
+    assert game_over(h) == 0
+    step_n(mut h, 299)
+    assert game_over(h) == 1
+    assert danger(h) == 1.0
+}
+
+// ---------------------------------------------------------------------------
+// 6. Events, getters and edge inputs
+// ---------------------------------------------------------------------------
+
+test "events accumulate across steps until polled" {
+    let g = blank_state()
+    // Step 1: tier 0 pair merges into tier 1.
+    let _ = add_fruit(mut g, 0, 100.0, 400.0, 0.0, 0.0, 0)
+    let _ = add_fruit(mut g, 0, 128.0, 400.0, 0.0, 0.0, 0)
+    step(mut g)
+    // Step 2: an independent tier-2 pair merges into tier 3 (no contact with fruit 0).
+    let _ = add_fruit(mut g, 2, 300.0, 200.0, 0.0, 0.0, 0)
+    let _ = add_fruit(mut g, 2, 350.0, 200.0, 0.0, 0.0, 0)
+    step(mut g)
+    assert count(g) == 2
+    assert score(g) == 10 + 40
+    assert merges(g) == 2
+    // Not yet polled: event getters only expose the last polled batch, which is empty.
+    assert event_x(g, 0) == 0.0
+    assert event_tier(g, 0) == 0
+    let ev = poll_events(mut g)
+    assert ev == 2
+    assert event_kind(g, 0) == 0 && event_tier(g, 0) == 1
+    assert event_kind(g, 1) == 0 && event_tier(g, 1) == 3
+    assert event_y(g, 0) < 450.0 && event_y(g, 1) < 250.0
+    // Out-of-range indices read as zero even inside a live batch.
+    assert event_x(g, 2) == 0.0
+    assert event_y(g, 2) == 0.0
+    assert event_tier(g, 2) == 0
+    assert event_kind(g, 2) == 0
+    assert event_x(g, 0xffffffff) == 0.0
+    // Polling again with nothing new returns 0 and drops the readable batch.
+    assert poll_events(mut g) == 0
+    assert event_x(g, 0) == 0.0
+    assert event_kind(g, 0) == 0
+    assert poll_events(mut g) == 0
+}
+
+test "event batch is capped at 256 entries" {
+    let g = blank_state()
+    for k: u32 in 0..300 {
+        push_event(mut g, 10.0, 20.0, (k % 7) + 1, k % 2)
+    }
+    assert g.pending_count == MAX_EVENTS
+    let ev = poll_events(mut g)
+    assert ev == MAX_EVENTS
+    // Entries 0..255 are readable; entry 256 is out of range.
+    assert event_tier(g, 255) == ((255 % 7) + 1)
+    assert event_kind(g, 255) == 1
+    assert event_x(g, 256) == 0.0
+    assert event_tier(g, 256) == 0
+    assert poll_events(mut g) == 0
+    // New events after polling start a fresh batch.
+    push_event(mut g, 1.0, 2.0, 4, 0)
+    assert poll_events(mut g) == 1
+    assert event_tier(g, 0) == 4 && event_kind(g, 0) == 0
+}
+
+test "getters are total for out-of-range indices" {
+    let g = blank_state()
+    reset(mut g, 606, 707)
+    let probes: [u32; 5] = [0, 1, 95, 96, 0xffffffff]
+    for k: u32 in 0..5 {
+        let i = probes[k]
+        assert fruit_x(g, i) == 0.0
+        assert fruit_y(g, i) == 0.0
+        assert fruit_radius(g, i) == 0.0
+        assert fruit_tier(g, i) == 0
+        assert event_x(g, i) == 0.0
+        assert event_y(g, i) == 0.0
+        assert event_tier(g, i) == 0
+        assert event_kind(g, i) == 0
+    }
+    // After one drop, index 0 is live and index 1 is not.
+    assert drop(mut g, 200.0) == 1
+    assert fruit_radius(g, 1) == 0.0
+    assert fruit_x(g, 1) == 0.0
+    assert fruit_y(g, 1) == 0.0
+    assert fruit_tier(g, 1) == 0
+    assert fruit_radius(g, 0xffffffff) == 0.0
+    assert fruit_x(g, 0) == 200.0
+    assert fruit_tier(g, 0) <= 2
+    assert current(g) <= 2
+    // Repeated drops at one spot (merging as they land) never grow the field beyond 96
+    // entries, and any rejected drop leaves the count untouched.
+    for _ in 0..40 {
+        step_n(mut g, COOLDOWN_STEPS)
+        let before = count(g)
+        let ok = drop(mut g, 200.0)
+        assert ok == 0 || ok == 1
+        if ok == 0 {
+            assert count(g) == before
+        } else {
+            assert count(g) == before + 1
+        }
+        assert count(g) <= MAX_FRUITS
+        check_invariants(g)
+    }
+}
+
+// ---------------------------------------------------------------------------
+// 7. Determinism and fuzz invariants
+// ---------------------------------------------------------------------------
+
+test "two drops of the same tier meet and merge in real play" {
+    let g = blank_state()
+    reset(mut g, 777, 888)
+    // Force the next spawn to repeat the current tier, then drop twice at x = 200.
+    g.current = g.next
+    let t = current(g)
+    assert drop(mut g, 200.0) == 1
+    assert fruit_y(g, 0) == -RADII[t]
+    step_n(mut g, COOLDOWN_STEPS)
+    assert can_drop(g) == 1
+    assert current(g) == t
+    assert drop(mut g, 200.0) == 1
+    assert count(g) == 2
+    // The first fruit is still falling or has just landed; run until they merge.
+    let merged_at: u32 = 0
+    for k: u32 in 1..=400 {
+        step(mut g)
+        check_invariants(g)
+        if merged_at == 0 && count(g) == 1 {
+            merged_at = k
+        }
+    }
+    assert merged_at > 0
+    assert count(g) == 1
+    assert fruit_tier(g, 0) == t + 1
+    assert fruit_radius(g, 0) == RADII[t + 1]
+    assert score(g) == MERGE_SCORES[t + 1]
+    assert merges(g) == 1
+    assert best_tier(g) == t + 1
+    // Second fruit dropped after 48 steps lands ~94 steps later; the merge follows within
+    // a few seconds of the second drop.
+    assert merged_at > 60 && merged_at < 400
+    let ev = poll_events(mut g)
+    assert ev == 1
+    assert event_kind(g, 0) == 0 && event_tier(g, 0) == t + 1
+    assert poll_events(mut g) == 0
+    // Final resting position: on the floor, centered where they merged.
+    assert approx(fruit_y(g, 0), FIELD_H - RADII[t + 1], 0.001)
+}
+
+test "reset varies the queue across seeds" {
+    let base = blank_state()
+    reset(mut base, 1, 2)
+    let distinct: u32 = 0
+    let last = 0xffffffff
+    for s: u32 in 0..24 {
+        let g = blank_state()
+        reset(mut g, s * 7919 + 13, s * 104729 + 31)
+        let code = current(g) * 9 + next(g)
+        if s > 0 && code != last {
+            distinct += 1
+        }
+        last = code
+    }
+    assert distinct >= 8
+
+    // Same seed, same queue, and the same first drop outcome.
+    let a = blank_state()
+    let b = blank_state()
+    reset(mut a, 0xdeadbeef, 0x12345678)
+    reset(mut b, 0xdeadbeef, 0x12345678)
+    assert current(a) == current(b) && next(a) == next(b)
+    assert drop(mut a, 100.0) == 1
+    assert drop(mut b, 100.0) == 1
+    assert a.rng == b.rng
+    assert current(a) == current(b) && next(a) == next(b)
+    assert fruit_tier(a, 0) == fruit_tier(b, 0)
+    assert fruit_x(a, 0) == fruit_x(b, 0)
+    assert fruit_y(a, 0) == fruit_y(b, 0)
+}
+
+test "full replay is deterministic for the same seed and drop choices" {
+    let a = blank_state()
+    let b = blank_state()
+    reset(mut a, 1234567, 891011)
+    reset(mut b, 1234567, 891011)
+    let ta: u32 = 0x13579bdf
+    let tb: u32 = 0x13579bdf
+    let drops: u32 = 0
+    let merges_seen: u32 = 0
+    for step_index: u32 in 0..6000 {
+        // Identical pseudo-random drop decisions for both states.
+        if can_drop(a) == 1 {
+            assert can_drop(b) == 1
+            let roll = test_rng(mut ta) % 4
+            let xa = (test_rng(mut ta) % 520).to_f32() - 60.0
+            let roll_b = test_rng(mut tb) % 4
+            let xb = (test_rng(mut tb) % 520).to_f32() - 60.0
+            assert roll == roll_b
+            assert xa == xb
+            if roll != 0 {
+                assert drop(mut a, xa) == 1
+                assert drop(mut b, xb) == 1
+                drops += 1
+            }
+        }
+        step(mut a)
+        step(mut b)
+        assert count(a) == count(b)
+        assert score(a) == score(b)
+        assert merges(a) == merges(b)
+        assert best_tier(a) == best_tier(b)
+        assert game_over(a) == game_over(b)
+        assert current(a) == current(b)
+        assert next(a) == next(b)
+        assert dropped(a) == dropped(b)
+        assert danger(a) == danger(b)
+        assert a.rng == b.rng
+        assert a.overflow_ticks == b.overflow_ticks
+        let n = count(a)
+        for i in 0..n {
+            // Bit-exact positions, velocities, tiers and ages.
+            assert fruit_x(a, i) == fruit_x(b, i)
+            assert fruit_y(a, i) == fruit_y(b, i)
+            assert fruit_radius(a, i) == fruit_radius(b, i)
+            assert fruit_tier(a, i) == fruit_tier(b, i)
+            assert a.vx[i] == b.vx[i]
+            assert a.vy[i] == b.vy[i]
+            assert a.age[i] == b.age[i]
+        }
+        let ea = poll_events(mut a)
+        let eb = poll_events(mut b)
+        assert ea == eb
+        for k in 0..ea {
+            assert event_kind(a, k) == event_kind(b, k)
+            assert event_tier(a, k) == event_tier(b, k)
+            assert event_x(a, k) == event_x(b, k)
+            assert event_y(a, k) == event_y(b, k)
+        }
+        let m: u32 = 0
+        for k in 0..ea {
+            if event_kind(a, k) == 0 {
+                m += 1
+            }
+        }
+        merges_seen += m
+        check_invariants(a)
+        if step_index % 500 == 0 {
+            assert count(a) <= MAX_FRUITS
+        }
+    }
+    assert drops > 50
+    assert merges_seen > 20
+    assert score(a) > 200
+}
+
+test "fuzz invariants over many seeds with random drops" {
+    let total_drops: u32 = 0
+    let total_merges: u32 = 0
+    let total_pops: u32 = 0
+    let total_game_overs: u32 = 0
+    let chains: u32 = 0
+    let top_reached: u32 = 0
+    let patterns: [u32; 4] = [0, 1, 2, 3]
+    for si: u32 in 0..8 {
+        let g = blank_state()
+        reset(mut g, si * 7919 + 3, si * 104729 + 17)
+        let ts: u32 = 0x9e3779b9 ^ (si * 7919 + 7)
+        let pattern = patterns[si % 4]
+        let event_score: u32 = 0
+        let merge_events: u32 = 0
+        let pop_events: u32 = 0
+        let best_seen: u32 = 0
+        let last_score: u32 = 0
+        let last_merges: u32 = 0
+        let last_best: u32 = 0
+        let drops_here: u32 = 0
+        // Scattered play (pattern 0) gets a longer budget so games can reach the top tier.
+        let cap: u32 = if pattern == 0 { 40000 } else { 9000 }
+        for _ in 0..cap {
+            if game_over(g) != 0 {
+                // Frozen: extra steps and drops change nothing.
+                let c_before = count(g)
+                let s_before = score(g)
+                let o_before = g.overflow_ticks
+                step(mut g)
+                assert count(g) == c_before && score(g) == s_before
+                assert g.overflow_ticks == o_before
+                assert drop(mut g, 200.0) == 0
+                assert can_drop(g) == 0
+                break
+            }
+            if can_drop(g) == 1 {
+                assert count(g) < MAX_FRUITS
+                let choose = test_rng(mut ts) % 6
+                if choose != 0 || drops_here == 0 {
+                    let raw = test_rng(mut ts) % 520
+                    let x = raw.to_f32() - 60.0
+                    if pattern == 1 {
+                        x = if drops_here % 2 == 0 { 120.0 } else { 280.0 }
+                    } else if pattern == 2 {
+                        x = 60.0 + ((drops_here * 53) % 280).to_f32()
+                    } else if pattern == 3 {
+                        x = 200.0
+                    } else if pattern == 0 && drops_here % 11 == 0 {
+                        x = if drops_here % 22 == 0 { -500.0 } else { 500.0 }
+                    }
+                    let cur = current(g)
+                    let nxt = next(g)
+                    assert cur <= 2 && nxt <= 2
+                    assert drop(mut g, x) == 1
+                    drops_here += 1
+                    assert dropped(g) == drops_here
+                    if cur > best_seen {
+                        best_seen = cur
+                    }
+                    // The dropped fruit is the newest entry and starts at y = -r.
+                    let idx = count(g) - 1
+                    let r = RADII[cur]
+                    assert fruit_tier(g, idx) == cur
+                    assert fruit_radius(g, idx) == r
+                    assert fruit_y(g, idx) == -r
+                    assert fruit_x(g, idx) >= r && fruit_x(g, idx) <= FIELD_W - r
+                    assert current(g) == nxt
+                    assert can_drop(g) == 0
+                }
+            } else {
+                // Not game over and cannot drop: cooldown or a full field.
+                assert g.cooldown > 0 || count(g) >= MAX_FRUITS
+            }
+            step(mut g)
+            check_invariants(g)
+
+            // Monotonic totals.
+            let sc = score(g)
+            let mg = merges(g)
+            let bt = best_tier(g)
+            assert sc >= last_score
+            assert mg >= last_merges
+            assert bt >= last_best
+            assert bt <= TOP_TIER
+            last_score = sc
+            last_merges = mg
+            last_best = bt
+
+            // Events explain every point of score and every merge.
+            let ev = poll_events(mut g)
+            assert ev <= MAX_EVENTS
+            let merged_this_step: u32 = 0
+            for k in 0..ev {
+                check_event(g, k)
+                let kind = event_kind(g, k)
+                let et = event_tier(g, k)
+                if kind == 0 {
+                    event_score += MERGE_SCORES[et]
+                    merge_events += 1
+                    merged_this_step += 1
+                    if et > best_seen {
+                        best_seen = et
+                    }
+                } else {
+                    event_score += POP_SCORE
+                    pop_events += 1
+                }
+            }
+            if merged_this_step >= 2 {
+                chains += 1
+            }
+            assert sc == event_score
+            assert mg == merge_events
+            assert best_tier(g) == best_seen
+
+            if game_over(g) != 0 {
+                assert danger(g) == 1.0
+                assert g.overflow_ticks == OVERFLOW_LIMIT_STEPS
+            }
+        }
+        if game_over(g) == 1 {
+            total_game_overs += 1
+        }
+        total_drops += drops_here
+        total_merges += merge_events
+        total_pops += pop_events
+        if best_seen == TOP_TIER {
+            top_reached += 1
+        }
+        // Every finished game is frozen at full danger.
+        if game_over(g) == 1 {
+            assert danger(g) == 1.0
+        }
+    }
+    assert total_drops > 500
+    assert total_merges > 300
+    assert total_game_overs >= 2
+    assert total_pops <= total_merges
+    assert chains > 30
+    // Scattered play reaches the tier-7 fruit, though two tier-7 pops stay rare.
+    assert top_reached >= 1
+    assert total_pops == 0
+}

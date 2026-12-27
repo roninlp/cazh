@@ -9,9 +9,10 @@ reimplements rules: it reads state and sends moves through the C ABI below.
 - Board is 9×9 cells, row-major `row = 0..8`, `col = 0..8`. It is visually grouped as 3×3
   boxes of 3×3 cells. Cell index is `row * 9 + col`.
 - A cell is `0` when empty, or a colour id `1..8` when occupied.
-- A piece is a fixed polyomino that fits inside a 3×3 bounding box. It is stored as a 9-bit
-  mask: bit `dy * 3 + dx` (LSB = top-left of the 3×3 box). Its width/height are the bounding
-  box of set bits. Pieces never rotate at runtime.
+- A piece is a fixed polyomino/straight bar that fits inside a 5×5 bounding box. It is stored
+  as a 25-bit mask: bit `dy * 5 + dx` (LSB = top-left of the 5×5 grid). Its width/height are the
+  bounding box of set bits (1..5). Classic shapes occupy the top-left 3×3 of the grid; the
+  4-cell and 5-cell straight bars extend to column/row 3 and 4. Pieces never rotate at runtime.
 - A hand/rack has 3 slots (`slot = 0, 1, 2`). Each active slot has a shape id and a colour
   id `1..8`. A used slot is empty (`mask == 0`, `color == 0`) until the whole rack has been
   used, at which point all 3 slots refill.
@@ -77,12 +78,19 @@ Suggested fields (names can differ; all state must be fixed-size, no heap/Vec):
 
 ## Shape set
 
-Curate 24–34 polyomino shapes, all within 3×3, weighted so the game is approachable:
-a mix of small pieces (dot, dominoes, 3-long bars, 2×2 square, L trominoes) and medium/large
-Tetris-like pieces (T, L, S/Z tetrominoes, 2×3 / 3×2 rectangles, plus, U, L-pentomino,
-diagonals, rare 3×3 square). Avoid overly many 8–9 cell pieces. Every shape's bounding box
-must be computed correctly from its mask. A refill with no fitting piece should only happen
-on a full/blocked board after retries.
+The live engine curates **38 shapes** with total weight **105**, all encoded in the 5-wide grid:
+
+- indices 0..33: the original 3×3 polyomino set — dot, horizontal/vertical dominoes, 3-bars,
+  L trominoes, 2×2 square, T/L/J/S/Z tetrominoes, 2×3/3×2 rectangles, plus, U, L/J/P pentominoes,
+  three-cell diagonals, and one rare 3×3 square;
+- indices 34..37: straight bars added to the drop pool — **horizontal I4** (mask `15`, weight 3),
+  **vertical I4** (mask `33825`, weight 3), **horizontal I5** (mask `31`, weight 2), and
+  **vertical I5** (mask `1082401`, weight 2).
+
+The 4- and 5-cell bars occupy a full row or column span in one orientation and are placed like
+any other piece; they are legal anywhere their span fits inside the 9×9 board on empty cells.
+Every shape's bounding box must be computed correctly from its mask. A refill with no fitting
+piece should only happen on a full/blocked board after retries.
 
 ## Exports
 
@@ -104,7 +112,7 @@ Board & rack:
 | export | signature | meaning |
 |---|---|---|
 | `cazh_blocks_cell` | `(g, row, col) -> u32` | `0` empty or colour `1..8`; out-of-range -> `0` |
-| `cazh_blocks_piece_mask` | `(g, slot) -> u32` | 3×3 bitmask, `0` if slot empty/invalid |
+| `cazh_blocks_piece_mask` | `(g, slot) -> u32` | 5×5 bitmask (`bit = dy*5+dx`), `0` if slot empty/invalid |
 | `cazh_blocks_piece_color` | `(g, slot) -> u32` | colour `1..8`, `0` if empty/invalid |
 | `cazh_blocks_any_move` | `(g) -> u32` | `1` if any remaining rack piece fits somewhere |
 | `cazh_blocks_game_over` | `(g) -> u32` | `1` when no remaining rack piece fits |
@@ -148,7 +156,7 @@ out-of-range cleared-cell index returns `255`.
 
 Write comprehensive sibling tests in Blood covering at least:
 
-1. `reset` yields empty board, three valid non-zero 3×3 masks, colours `1..8`, score 0,
+1. `reset` yields empty board, three valid non-zero 5×5 masks, colours `1..8`, score 0,
    streak 0, game over 0; same seed -> identical rack, different seeds vary.
 2. Valid single placement updates cell, score `+1`, moves, `last_placed_count`; invalid
    placements (empty slot, occupied cell, out of bounds, negative impossible via u32) leave
@@ -164,7 +172,9 @@ Write comprehensive sibling tests in Blood covering at least:
 6. Rack refill only after all 3 slots have been used; used slots read mask 0 / colour 0;
    a refill always contains a fitting piece when one exists.
 7. Game over when no remaining piece fits; board full => game over; `any_move` consistent.
-8. Determinism and fuzz: for many seeds play a few hundred pseudo-random valid moves through
+8. Straight bars: all four 4/5-cell bars exist in the shape table, place at legal edges, reject
+   anchors that would hang off the board, and clear full rows/columns like any other piece.
+9. Determinism and fuzz: for many seeds play a few hundred pseudo-random valid moves through
    the exported `place` (choosing any fitting rack piece and anchor); assert invariants
    (score never decreases, `last_gain` equals components, cells in `0..8`, masks valid,
    `last_cleared_count <= 81`, calls never panic, game terminates cleanly with `game_over`).

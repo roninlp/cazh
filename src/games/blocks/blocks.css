@@ -799,6 +799,16 @@
   }
 }
 
+.tray-piece.is-span4 {
+  --unit: 19px;
+  gap: 3px;
+}
+
+.tray-piece.is-span5 {
+  --unit: 15px;
+  gap: 3px;
+}
+
 .tray-tile {
   width: var(--unit);
   height: var(--unit);
@@ -1688,5 +1698,26 @@
   .modal--gameover .btn--lg {
     padding: 12px 20px;
     font-size: 14px;
+  }
+}
+
+@media (max-width: 860px) {
+  .tray-piece.is-span4 {
+    --unit: 16px;
+  }
+
+  .tray-piece.is-span5 {
+    --unit: 13px;
+  }
+}
+
+@media (max-width: 560px) {
+  .tray-piece.is-span4 {
+    --unit: 15px;
+  }
+
+  .tray-piece.is-span5 {
+    --unit: 12px;
+    gap: 2px;
   }
 }

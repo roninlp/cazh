@@ -11,13 +11,13 @@ export const RACK_SLOTS = 3;
 export interface PieceCell {
   dx: number;
   dy: number;
-  /** Cell offset inside the piece's own 3x3 bounding box (dy * 3 + dx). */
+  /** Cell offset inside the piece's own 5x5 bounding box (dy * 5 + dx). */
   bit: number;
 }
 
 export interface RackPiece {
   slot: number;
-  /** 9-bit mask, bit = dy * 3 + dx. */
+  /** 25-bit mask over a 5x5 grid, bit = dy * 5 + dx. */
   mask: number;
   /** Colour id 1..8. */
   color: number;
@@ -65,14 +65,17 @@ export interface PlaceOutcome {
   bestCombo: number;
 }
 
-/** Decode a 9-bit shape mask into bounding-box dimensions and cells. */
+/** Shapes live in a 5x5 mask grid so 4- and 5-cell straight bars fit alongside 3x3 shapes. */
+export const MASK_GRID = 5;
+
+/** Decode a 25-bit shape mask into bounding-box dimensions and cells. */
 export function decodeMask(mask: number): { width: number; height: number; cells: PieceCell[] } {
   const cells: PieceCell[] = [];
   let width = 0;
   let height = 0;
-  for (let dy = 0; dy < 3; dy += 1) {
-    for (let dx = 0; dx < 3; dx += 1) {
-      const bit = dy * 3 + dx;
+  for (let dy = 0; dy < MASK_GRID; dy += 1) {
+    for (let dx = 0; dx < MASK_GRID; dx += 1) {
+      const bit = dy * MASK_GRID + dx;
       if ((mask >> bit) & 1) {
         cells.push({ dx, dy, bit });
         width = Math.max(width, dx + 1);
