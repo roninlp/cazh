@@ -33,7 +33,7 @@ Built with **Blood → WebAssembly** for game rules and physics, **Three.js** fo
   - Works with mouse drag-and-drop, click/tap piece → click/tap square, touch, and a full keyboard path: Tab to a piece or press 1–3, arrows move the preview, Enter/Space places, Esc puts it back.
 - **Fruit Merge** — the second complete game:
   - A 2D vertical jar (400×560) rendered in Canvas 2D with glossy, shaded, face-having fruit and soft depth shadows — 2D gameplay with a 3D feel.
-  - Drop one of the three smallest fruits (Cherry, Strawberry, Grape) from the top; identical fruits merge into the next bigger fruit when they touch. The ladder runs Cherry → Strawberry → Grape → Orange → Apple → Pear → Peach → Watermelon.
+  - Drop one of the three smallest fruits (Cherry, Strawberry, Grape) from the top; identical fruits merge into the next bigger fruit when they touch. Chain reactions pause briefly between stages so each intermediate fruit is visible. The ladder runs Cherry → Strawberry → Grape → Orange → Apple → Pear → Peach → Watermelon.
   - Fruit rolls with real rotational dynamics: mass and moment of inertia scale with size, contact friction turns sliding into spinning, heavier fruit shoves lighter fruit aside, and faces/patterns rotate as fruit rolls.
   - Bigger merges pay more (10, 20, 40, 80, 160, 320, 640) and two Watermelons pop for +1,000. Resting fruit above the limit line for 2.5 seconds ends the round.
   - Aim with mouse/touch or ←/→, drop with click/tap/Space/Enter; short drop cooldown buffers one queued tap; procedural sound, saved best score, help and restart dialogs.
@@ -116,7 +116,7 @@ The jar is 400×560 units with walls at both sides, a floor, and an overflow lin
 - When two fruits of the same tier touch, they merge into the next tier up at their midpoint, with a small upward pop. Bigger fruits are heavier and wider.
 - Merging into tier 1..7 awards `10, 20, 40, 80, 160, 320, 640` points respectively. Two Watermelons (tier 7) touching pop away for `+1,000` instead of merging further.
 - A fruit older than 0.75 s whose top is above the overflow line starts the danger timer; if any fruit remains there for 2.5 s, the round ends. Clearing the line resets the timer.
-- Physics runs at a fixed 120 Hz step in WASM: gravity 1800, mass ∝ r², disk rotational inertia, Coulomb contact friction with rolling across floor/walls/fruit, damped low restitution, rolling resistance and grounded sleep. The same seed + drops replay identically.
+- Physics runs at a fixed 120 Hz step in WASM: gravity 1800, mass ∝ r², disk rotational inertia, grippy Coulomb contact friction with rolling across floor/walls/fruit, a modest touch of restitution, rolling resistance and grounded sleep. The same seed + drops replay identically.
 - ABI: state size, reset, step, drop, canDrop, fruit getters, totals, danger, tier radii/count and a batch-swapped event queue for merge popups/audio. See `engine/fruit-merge/fruit_merge.blood` and `docs/architecture.md`.
 
 ---
@@ -159,7 +159,7 @@ Fruit Merge follows the same pattern in 2D:
                     public/engines/fruit-merge.wasm (fixed-step 120 Hz physics)
 ```
 
-- **One state pointer, no global mutable state.** Each host allocates its engine state once in WASM memory (`blood_alloc(state_size, 8)`) and passes the pointer to every export. Blocks state is 276 bytes, Fruit Merge state 7,956 bytes. Engines are deterministic for a seed; `engine.ts` files only marshal numbers, and test oracles (`tests/helpers/blocks-oracle.ts`, `fruit-oracle.ts`) load the same WASM directly in Node to verify browser behavior.
+- **One state pointer, no global mutable state.** Each host allocates its engine state once in WASM memory (`blood_alloc(state_size, 8)`) and passes the pointer to every export. Blocks state is 276 bytes, Fruit Merge state 8,148 bytes. Engines are deterministic for a seed; `engine.ts` files only marshal numbers, and test oracles (`tests/helpers/blocks-oracle.ts`, `fruit-oracle.ts`) load the same WASM directly in Node to verify browser behavior.
 - **Rendering is separate from rules.** `BoardRenderer` owns the Three.js scene and exposes `setBoard`, `setGhost`, `spawnClear`, `pickAnchor`, and `clearEffects`. React drives it from engine snapshots. Tiles and shards are `InstancedMesh`es; clear effects use analytic ballistic motion (no physics engine) plus temporary plane beams and a decaying camera shake.
 - **The shelf is a convention, not a list.** `registry.ts` uses `import.meta.glob('../games/*/index.ts', { eager: true })` for lightweight manifests and shelf art, sorts by `order`, and treats the first live game as the featured hero. Extra live games (Fruit Merge is `order: 2`) render automatically under “More on the shelf”. Heavy game screens use `loadComponent` dynamic imports, so Blocks/Three.js and Fruit Merge load on demand as separate chunks.
 - **Local-first platform.** No backend, accounts, or tracking. Best scores live in `localStorage` under each game's `bestKey`; sound preference is shared at `cazh:sound`.

@@ -18,8 +18,10 @@ namespace fruit_merge
 // - merges counts tier-1..7 merges only; tier-7 pops are reported through score (+1000)
 //   and events (kind 1, tier 7) and do not increment merges.
 // - best_tier is the highest tier ever present this game (spawned, merged into, or popped).
-// - A merged fruit is a new fruit: its age resets to 0 for the 0.75 s overflow grace, and it
-//   gets the mean of its parents' velocities plus a 45 units/s upward bounce (speed capped).
+// - A merged fruit is a new fruit: its age resets to 0 for the 0.75 s overflow grace, it gets
+//   the mean of its parents' velocities plus a 45 units/s upward bounce (speed capped), and
+//   it cannot merge again for 12 ticks (0.1 s) so cascade stages are visible one at a time;
+//   a reserve link keeps an already-touching same-tier partner glued for the next stage.
 // - poll_events moves the pending batch into the readable event_* arrays and returns its
 //   size; event_x/y/tier/kind(g, i) read that batch for i < returned count. A later poll
 //   with no pending events returns 0 and empties the readable batch. Pending batches are
@@ -54,17 +56,17 @@ const RADII: [f32; 8] = [15.0, 20.0, 26.0, 33.0, 41.0, 50.0, 60.0, 72.0]
 const MERGE_SCORES: [u32; 8] = [0, 10, 20, 40, 80, 160, 320, 640]
 const POP_SCORE: u32 = 1000
 
-// Solver tuning. Fruit is weighty and settles quickly: low restitution, generous contact
-// friction for rolling, and a rolling-resistance damping on grounded spin.
+// Solver tuning. Fruit is weighty and settles quickly, with a touch of bounce and strong
+// contact friction so fruit grips surfaces, rolls naturally, and transfers spin on contact.
 const SOLVER_ITERS: u32 = 10
 const POS_CORRECTION: f32 = 0.75
-const PAIR_RESTITUTION: f32 = 0.08
-const WALL_RESTITUTION: f32 = 0.18
-const FLOOR_RESTITUTION: f32 = 0.08
+const PAIR_RESTITUTION: f32 = 0.16
+const WALL_RESTITUTION: f32 = 0.26
+const FLOOR_RESTITUTION: f32 = 0.15
 const REST_VELOCITY: f32 = 40.0
-const PAIR_FRICTION: f32 = 0.35
-const WALL_FRICTION: f32 = 0.45
-const FLOOR_FRICTION: f32 = 0.55
+const PAIR_FRICTION: f32 = 0.45
+const WALL_FRICTION: f32 = 0.55
+const FLOOR_FRICTION: f32 = 0.70
 const AIR_DAMPING: f32 = 0.999
 const SPIN_DAMPING: f32 = 0.99
 const ROLL_DAMPING: f32 = 0.96
@@ -77,6 +79,11 @@ const MERGE_TOLERANCE: f32 = 0.5
 const MERGE_BOUNCE: f32 = 45.0
 const MERGE_MAX_SPEED: f32 = 260.0
 const MERGE_MAX_SPIN: f32 = 12.0
+// A newly merged fruit waits this many ticks before it can join another merge, so chain
+// reactions show each intermediate fruit before the next stage.
+const MERGE_DELAY_STEPS: u32 = 12
+// Sentinel for link[] (u8 slot indices 0..95, so 255 is free).
+const NO_LINK: u32 = 255
 
 @repr(C)
 pub struct GameState {
@@ -91,6 +98,10 @@ pub struct GameState {
     pub tier: [u8; 96]
     // Age in fixed steps since spawn (or since the last merge that created the fruit).
     pub age: [u32; 96]
+    // Ticks before a freshly merged fruit may merge again (0 = ready).
+    pub merge_wait: [u8; 96]
+    // Symmetric partner slot for a two-fruit cascade waiting out its merge delay.
+    pub link: [u8; 96]
     pub count: u32
     pub rng: u32
     pub score: u32
@@ -189,6 +200,19 @@ priv fn push_event(mut g: GameState, x: f32, y: f32, tier: u32, kind: u32) {
 
 priv fn remove_fruit(mut g: GameState, idx: u32) {
     let n = g.count
+    // Retarget or clear cascade links before shifting slots.
+    let c = 0
+    while c < n {
+        let l = g.link[c].to_u32()
+        if c != idx && l != NO_LINK {
+            if l == idx {
+                g.link[c] = NO_LINK.to_u8()
+            } else if l > idx {
+                g.link[c] = (l - 1).to_u8()
+            }
+        }
+        c += 1
+    }
     let k = idx
     while k + 1 < n {
         g.x[k] = g.x[k + 1]
@@ -199,6 +223,8 @@ priv fn remove_fruit(mut g: GameState, idx: u32) {
         g.angle[k] = g.angle[k + 1]
         g.tier[k] = g.tier[k + 1]
         g.age[k] = g.age[k + 1]
+        g.merge_wait[k] = g.merge_wait[k + 1]
+        g.link[k] = g.link[k + 1]
         k += 1
     }
     let last = n - 1
@@ -210,6 +236,8 @@ priv fn remove_fruit(mut g: GameState, idx: u32) {
     g.angle[last] = 0.0
     g.tier[last] = 0
     g.age[last] = 0
+    g.merge_wait[last] = 0
+    g.link[last] = NO_LINK.to_u8()
     g.count = last
 }
 
@@ -369,7 +397,16 @@ priv fn solve(mut g: GameState, iters: u32) {
                     let rvy = (g.vy[j] - wsj * nx * rj) - (g.vy[i] + wsi * nx * ri)
                     let vn = rvx * nx + rvy * ny
                     if vn < 0.0 {
-                        let e = if -vn > REST_VELOCITY { PAIR_RESTITUTION } else { 0.0 }
+                        // A freshly merged fruit waiting out its cascade delay treats
+                        // identical-tier neighbours inelastically, so the pair stays in
+                        // contact for the next stage instead of bouncing apart.
+                        let cascade_pair =
+                            g.tier[i] == g.tier[j] && (g.merge_wait[i] != 0 || g.merge_wait[j] != 0)
+                        let e = if !cascade_pair && -vn > REST_VELOCITY {
+                            PAIR_RESTITUTION
+                        } else {
+                            0.0
+                        }
                         let jn = -(1.0 + e) * vn / wsum
                         g.vx[i] -= nx * jn * wi
                         g.vy[i] -= ny * jn * wi
@@ -414,6 +451,8 @@ priv fn apply_merge(mut g: GameState, i: u32, j: u32) {
         // Two top-tier fruits pop away for a flat bonus.
         g.score += POP_SCORE
         push_event(mut g, mx, my, TOP_TIER, 1)
+        g.link[i] = NO_LINK.to_u8()
+        g.link[j] = NO_LINK.to_u8()
         remove_fruit(mut g, j)
         remove_fruit(mut g, i)
         return
@@ -424,19 +463,8 @@ priv fn apply_merge(mut g: GameState, i: u32, j: u32) {
     if nt > g.best_tier {
         g.best_tier = nt
     }
-    // Combined velocity plus a modest upward bounce, clamped to keep piles calm.
-    let nvx = (g.vx[i] + g.vx[j]) * 0.5
-    let nvy = (g.vy[i] + g.vy[j]) * 0.5 - MERGE_BOUNCE
-    if nvx > MERGE_MAX_SPEED {
-        nvx = MERGE_MAX_SPEED
-    } else if nvx < -MERGE_MAX_SPEED {
-        nvx = -MERGE_MAX_SPEED
-    }
-    if nvy > MERGE_MAX_SPEED {
-        nvy = MERGE_MAX_SPEED
-    } else if nvy < -MERGE_MAX_SPEED {
-        nvy = -MERGE_MAX_SPEED
-    }
+    let base_vx = (g.vx[i] + g.vx[j]) * 0.5
+    let base_vy = (g.vy[i] + g.vy[j]) * 0.5
     let r = RADII[nt]
     let x = mx
     let y = my
@@ -462,17 +490,58 @@ priv fn apply_merge(mut g: GameState, i: u32, j: u32) {
     g.angle[i] = (g.angle[i] + g.angle[j]) * 0.5
     g.x[i] = x
     g.y[i] = y
-    g.vx[i] = nvx
-    g.vy[i] = nvy
     g.spin[i] = nspin
     g.tier[i] = nt.to_u8()
     g.age[i] = 0
+    g.merge_wait[i] = MERGE_DELAY_STEPS.to_u8()
+    g.link[i] = NO_LINK.to_u8()
+    g.link[j] = NO_LINK.to_u8()
     remove_fruit(mut g, j)
+
+    // If the new fruit already touches a same-tier partner, reserve that pair for the
+    // next cascade stage. The pair stays glued (inelastic contact, no merge pop) until
+    // the delay expires, then merges regardless of how the pile moved in the meantime.
+    let cascade = false
+    let reach = r + r + MERGE_TOLERANCE
+    let k = 0
+    let n = g.count
+    while k < n {
+        if k != i && g.tier[k].to_u32() == nt && g.link[k].to_u32() == NO_LINK {
+            let dx = g.x[k] - x
+            let dy = g.y[k] - y
+            if dx * dx + dy * dy <= reach * reach {
+                g.link[i] = k.to_u8()
+                g.link[k] = i.to_u8()
+                g.merge_wait[i] = MERGE_DELAY_STEPS.to_u8()
+                g.merge_wait[k] = MERGE_DELAY_STEPS.to_u8()
+                cascade = true
+                break
+            }
+        }
+        k += 1
+    }
+    // Combined velocity plus a modest upward bounce, clamped to keep piles calm. A
+    // reserved cascade pair skips the bounce so the two fruits stay touching.
+    let nvx = base_vx
+    let nvy = if cascade { base_vy } else { base_vy - MERGE_BOUNCE }
+    if nvx > MERGE_MAX_SPEED {
+        nvx = MERGE_MAX_SPEED
+    } else if nvx < -MERGE_MAX_SPEED {
+        nvx = -MERGE_MAX_SPEED
+    }
+    if nvy > MERGE_MAX_SPEED {
+        nvy = MERGE_MAX_SPEED
+    } else if nvy < -MERGE_MAX_SPEED {
+        nvy = -MERGE_MAX_SPEED
+    }
+    g.vx[i] = nvx
+    g.vy[i] = nvy
     push_event(mut g, x, y, nt, 0)
 }
 
 // Merges touching pairs of identical tiers (and pops touching tier-7 pairs) until none
-// remain, so cascades resolve within one step. Returns true when anything merged/popped.
+// remain. Freshly merged fruit is held for MERGE_DELAY_STEPS so cascades pause between
+// stages. Returns true when anything merged/popped.
 priv fn merge_pass(mut g: GameState) -> bool {
     let any = false
     let guard: u32 = 0
@@ -485,19 +554,38 @@ priv fn merge_pass(mut g: GameState) -> bool {
         while i < n && fi == 0xffffffff {
             let ti = g.tier[i].to_u32()
             let ri = RADII[ti]
-            let j = i + 1
-            while j < n {
-                if g.tier[j].to_u32() == ti {
-                    let dx = g.x[j] - g.x[i]
-                    let dy = g.y[j] - g.y[i]
-                    let reach = ri + ri + MERGE_TOLERANCE
-                    if dx * dx + dy * dy <= reach * reach {
+            // A reserved cascade pair merges when its delay expires, even if the pile
+            // nudged the two fruits slightly apart in the meantime.
+            let li = g.link[i].to_u32()
+            if g.merge_wait[i] == 0 && li != NO_LINK && li < n && li != i {
+                if g.merge_wait[li] == 0 && g.tier[li].to_u32() == ti {
+                    if i < li {
                         fi = i
-                        fj = j
-                        break
+                        fj = li
+                    } else {
+                        fi = li
+                        fj = i
                     }
+                    break
                 }
-                j += 1
+            }
+            if g.merge_wait[i] == 0 && g.link[i].to_u32() == NO_LINK {
+                let j = i + 1
+                while j < n {
+                    if g.merge_wait[j] == 0 && g.link[j].to_u32() == NO_LINK
+                        && g.tier[j].to_u32() == ti
+                    {
+                        let dx = g.x[j] - g.x[i]
+                        let dy = g.y[j] - g.y[i]
+                        let reach = ri + ri + MERGE_TOLERANCE
+                        if dx * dx + dy * dy <= reach * reach {
+                            fi = i
+                            fj = j
+                            break
+                        }
+                    }
+                    j += 1
+                }
             }
             i += 1
         }
@@ -561,6 +649,8 @@ priv fn reset_state(mut g: GameState, seed_lo: u32, seed_hi: u32) {
         g.angle[i] = 0.0
         g.tier[i] = 0
         g.age[i] = 0
+        g.merge_wait[i] = 0
+        g.link[i] = NO_LINK.to_u8()
     }
     for k in 0..MAX_EVENTS {
         g.pending_x[k] = 0.0
@@ -640,6 +730,9 @@ priv fn advance(mut g: GameState) {
         }
         g.angle[i] = a
         g.age[i] += 1
+        if g.merge_wait[i] > 0 {
+            g.merge_wait[i] -= 1
+        }
     }
     // Resolve contacts, then merge/pop and re-settle until the pile is stable.
     solve(mut g, SOLVER_ITERS)
@@ -682,6 +775,8 @@ priv fn try_drop(mut g: GameState, x: f32) -> u32 {
     g.angle[i] = 0.0
     g.tier[i] = tier.to_u8()
     g.age[i] = 0
+    g.merge_wait[i] = 0
+    g.link[i] = NO_LINK.to_u8()
     g.count = i + 1
     g.current = g.next
     g.next = random_tier(mut g)

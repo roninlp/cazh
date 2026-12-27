@@ -14,6 +14,8 @@ priv fn blank_state() -> GameState {
         angle: [0.0; 96],
         tier: [0; 96],
         age: [0; 96],
+        merge_wait: [0; 96],
+        link: [255; 96],
         count: 0,
         rng: 1,
         score: 0,
@@ -106,6 +108,14 @@ priv fn check_invariants(g: GameState) {
         assert !std.f32.is_nan(g.spin[i]) && !std.f32.is_nan(g.angle[i])
         assert std.f32.abs(g.spin[i]) <= MAX_SPIN + 0.001
         assert std.f32.abs(g.angle[i]) <= PI + 0.001
+        assert g.merge_wait[i].to_u32() <= MERGE_DELAY_STEPS
+        let l = g.link[i].to_u32()
+        if l != NO_LINK {
+            assert l < n && l != i
+            assert g.link[l].to_u32() == i
+            assert g.tier[l] == g.tier[i]
+            assert g.merge_wait[i] > 0
+        }
     }
     let d = g.overflow_ticks.to_f32() / OVERFLOW_LIMIT_STEPS.to_f32()
     assert d >= 0.0 && d <= 1.0
@@ -664,8 +674,10 @@ test "heavier fruit carries more momentum and shoves lighter fruit aside" {
     let _ = add_fruit(mut h, 0, 120.0, 250.0, 200.0, 0.0, 0)
     step_n(mut h, 30)
     assert h.vx[0] > 0.0 && h.vx[0] < 40.0
-    assert h.vx[1] >= 0.0 && h.vx[1] < 25.0
-    assert h.vx[1] < h.vx[0]
+    // With restitution the Cherry can rebound a little off the Apple, but it has shed
+    // almost all of its incoming 200 units/s.
+    assert h.vx[1] > -25.0 && h.vx[1] < 25.0
+    assert std.f32.abs(h.vx[1]) < h.vx[0]
     check_invariants(h)
 }
 
@@ -874,7 +886,7 @@ test "two tier-7 fruits pop away for 1000" {
     assert poll_events(mut h) == 0
 }
 
-test "three-fruit chain merges into tier 2 in a single step" {
+test "three-fruit chain merges stage by stage after a short delay" {
     // A and B (tier 0) sit side by side; C (tier 1) rests in the notch on top of both.
     // 35^2 - 15^2 = 1000, so C sits sqrt(1000) above the A/B center line.
     let g = blank_state()
@@ -882,6 +894,32 @@ test "three-fruit chain merges into tier 2 in a single step" {
     let _ = add_fruit(mut g, 0, 200.0, 400.0, 0.0, 0.0, 0)
     let _ = add_fruit(mut g, 1, 185.0, 400.0 - 31.622776, 0.0, 0.0, 0)
     assert count(g) == 3
+
+    // First stage: A+B become tier 1. The intermediate fruit is visible for a beat before
+    // it may merge with C, even though they are touching.
+    step(mut g)
+    assert count(g) == 2
+    let intermediate_tier = fruit_tier(g, 0)
+    assert intermediate_tier == 1
+    assert fruit_tier(g, 1) == 1
+    assert fruit_radius(g, 0) == 20.0
+    assert score(g) == 10
+    assert merges(g) == 1
+    assert best_tier(g) == 1
+    assert g.merge_wait[0] == MERGE_DELAY_STEPS.to_u8()
+    let ev1 = poll_events(mut g)
+    assert ev1 == 1
+    assert event_kind(g, 0) == 0 && event_tier(g, 0) == 1
+    assert approx(event_x(g, 0), 185.0, 0.001)
+
+    // The next stage stays pending for MERGE_DELAY_STEPS - 1 more ticks.
+    step_n(mut g, MERGE_DELAY_STEPS - 1)
+    assert count(g) == 2
+    assert score(g) == 10
+    assert merges(g) == 1
+    assert poll_events(mut g) == 0
+
+    // Once the delay expires the touching tier-1 pair becomes tier 2.
     step(mut g)
     assert count(g) == 1
     assert fruit_tier(g, 0) == 2
@@ -890,20 +928,16 @@ test "three-fruit chain merges into tier 2 in a single step" {
     assert merges(g) == 2
     assert best_tier(g) == 2
     assert approx(fruit_x(g, 0), 185.0, 0.001)
-    let ev = poll_events(mut g)
-    assert ev == 2
-    assert event_kind(g, 0) == 0 && event_tier(g, 0) == 1
-    assert event_kind(g, 1) == 0 && event_tier(g, 1) == 2
-    // Both events carry the midpoint of the fruit that was created.
-    assert approx(event_x(g, 0), 185.0, 0.001)
-    assert event_x(g, 1) == fruit_x(g, 0)
-    assert event_y(g, 1) == fruit_y(g, 0)
-    // Second event sits above the first (C was stacked on top).
-    assert event_y(g, 1) < event_y(g, 0)
+    let ev2 = poll_events(mut g)
+    assert ev2 == 1
+    assert event_kind(g, 0) == 0 && event_tier(g, 0) == 2
+    // The second event carries the midpoint of the tier-2 fruit that was created.
+    assert event_x(g, 0) == fruit_x(g, 0)
+    assert event_y(g, 0) == fruit_y(g, 0)
     assert poll_events(mut g) == 0
 }
 
-test "chain merge can finish with a tier-7 pop" {
+test "chain merge can finish with a tier-7 pop after the delay" {
     // Two tier-6 fruits touch side by side; an existing tier-7 sits directly above their
     // midpoint (132 units up, clear of both tier-6 fruits by 145 units).
     let g = blank_state()
@@ -912,23 +946,37 @@ test "chain merge can finish with a tier-7 pop" {
     let _ = add_fruit(mut g, 6, 260.0, 400.0, 0.0, 0.0, 0)
     let _ = add_fruit(mut g, 7, 200.0, 268.0, 0.0, 0.0, 0)
     step(mut g)
+    // The fresh tier-7 appears first and is held before it can pop with the old one.
+    assert count(g) == 2
+    assert score(g) == 640
+    assert merges(g) == 1
+    assert best_tier(g) == 7
+    let ev1 = poll_events(mut g)
+    assert ev1 == 1
+    assert event_kind(g, 0) == 0 && event_tier(g, 0) == 7
+    assert approx(event_x(g, 0), 200.0, 0.001)
+    assert approx(event_y(g, 0), 400.0 + 15.0 * 0.999 / 120.0, 0.001)
+
+    step_n(mut g, MERGE_DELAY_STEPS - 1)
+    assert count(g) == 2
+    assert score(g) == 640
+    assert poll_events(mut g) == 0
+
+    step(mut g)
     assert count(g) == 0
     assert score(g) == 640 + 1000
     assert merges(g) == 1
     assert best_tier(g) == 7
-    let ev = poll_events(mut g)
-    assert ev == 2
-    assert event_kind(g, 0) == 0 && event_tier(g, 0) == 7
-    assert event_kind(g, 1) == 1 && event_tier(g, 1) == 7
-    assert approx(event_x(g, 0), 200.0, 0.001)
-    assert approx(event_y(g, 0), 400.0 + 15.0 * 0.999 / 120.0, 0.001)
+    let ev2 = poll_events(mut g)
+    assert ev2 == 1
+    assert event_kind(g, 0) == 1 && event_tier(g, 0) == 7
     // The pop happens at the midpoint between the new tier-7 and the old one.
-    assert approx(event_x(g, 1), 200.0, 0.001)
-    assert event_y(g, 1) < event_y(g, 0)
+    assert approx(event_x(g, 0), 200.0, 0.001)
+    assert event_y(g, 0) < 400.0
     assert poll_events(mut g) == 0
 }
 
-test "four-fruit cascade merges three times in one step" {
+test "four-fruit cascade merges three times across delayed stages" {
     // A and B (tier 0) sit side by side with C (tier 1) in the notch on top of both, so
     // A+B -> tier 1 at (185, ~400) touches C and becomes tier 2 at (185, ~384). A tier-2
     // fruit parked 50 units to the right (clear of A/B/C, within the 52-unit contact
@@ -940,6 +988,36 @@ test "four-fruit cascade merges three times in one step" {
     // Tier 2 (r 26) to the right: clear of the tier-0 pair and tier-1 (checked below), and
     // within reach of the tier-2 (r 26) that appears at (185, 384.3): 50 < 52.
     let _ = add_fruit(mut g, 2, 235.0, 384.4, 0.0, 0.0, 0)
+
+    // Stage 1: tier 0 + tier 0 -> tier 1.
+    step(mut g)
+    assert count(g) == 3
+    assert score(g) == 10
+    assert merges(g) == 1
+    assert best_tier(g) == 1
+    let ev1 = poll_events(mut g)
+    assert ev1 == 1
+    assert event_tier(g, 0) == 1 && event_kind(g, 0) == 0
+
+    // Stage 2: tier 1 + tier 1 -> tier 2, after the delay.
+    step_n(mut g, MERGE_DELAY_STEPS - 1)
+    assert count(g) == 3
+    assert merges(g) == 1
+    assert poll_events(mut g) == 0
+    step(mut g)
+    assert count(g) == 2
+    assert score(g) == 30
+    assert merges(g) == 2
+    assert best_tier(g) == 2
+    let ev2 = poll_events(mut g)
+    assert ev2 == 1
+    assert event_tier(g, 0) == 2 && event_kind(g, 0) == 0
+
+    // Stage 3: tier 2 + tier 2 -> tier 3, after a second delay.
+    step_n(mut g, MERGE_DELAY_STEPS - 1)
+    assert count(g) == 2
+    assert merges(g) == 2
+    assert poll_events(mut g) == 0
     step(mut g)
     assert count(g) == 1
     assert fruit_tier(g, 0) == 3
@@ -947,11 +1025,9 @@ test "four-fruit cascade merges three times in one step" {
     assert score(g) == 10 + 20 + 40
     assert merges(g) == 3
     assert best_tier(g) == 3
-    let ev = poll_events(mut g)
-    assert ev == 3
-    assert event_tier(g, 0) == 1 && event_kind(g, 0) == 0
-    assert event_tier(g, 1) == 2 && event_kind(g, 1) == 0
-    assert event_tier(g, 2) == 3 && event_kind(g, 2) == 0
+    let ev3 = poll_events(mut g)
+    assert ev3 == 1
+    assert event_tier(g, 0) == 3 && event_kind(g, 0) == 0
     assert poll_events(mut g) == 0
     check_invariants(g)
 }
@@ -1369,9 +1445,11 @@ test "fuzz invariants over many seeds with random drops" {
         let last_merges: u32 = 0
         let last_best: u32 = 0
         let drops_here: u32 = 0
+        let last_merge_step: u32 = 0
+        let had_merge = false
         // Scattered play (pattern 0) gets a longer budget so games can reach the top tier.
         let cap: u32 = if pattern == 0 { 40000 } else { 9000 }
-        for _ in 0..cap {
+        for step_index: u32 in 0..cap {
             if game_over(g) != 0 {
                 // Frozen: extra steps and drops change nothing.
                 let c_before = count(g)
@@ -1457,8 +1535,16 @@ test "fuzz invariants over many seeds with random drops" {
                     pop_events += 1
                 }
             }
-            if merged_this_step >= 2 {
-                chains += 1
+            if merged_this_step > 0 {
+                // Count multi-stage chains: same-step independent merges or a follow-up
+                // merge arriving within the cascade delay window.
+                if merged_this_step >= 2 {
+                    chains += 1
+                } else if had_merge && step_index - last_merge_step <= MERGE_DELAY_STEPS + 1 {
+                    chains += 1
+                }
+                had_merge = true
+                last_merge_step = step_index
             }
             assert sc == event_score
             assert mg == merge_events
