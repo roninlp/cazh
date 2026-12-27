@@ -6,9 +6,9 @@ cazh is a growing shelf of pick-up-and-play browser games. The first game is **B
 
 ![cazh landing page](docs/screenshots/home.png)
 
-| Blocks | Clear + streak |
-| --- | --- |
-| ![Blocks game screen](docs/screenshots/game.png) | ![Clearing a line and building a streak](docs/screenshots/clear-streak.png) |
+| Blocks | Clear + streak | On a phone |
+| --- | --- | --- |
+| ![Blocks game screen](docs/screenshots/game.png) | ![Clearing a line and building a streak](docs/screenshots/clear-streak.png) | <img src="docs/screenshots/mobile-game.png" width="190" alt="Blocks on a phone" /> |
 
 Built with **Blood → WebAssembly** for game rules, **Three.js** for the 3D board, and 3D assets sculpted and exported with **Baku** (Blender 5.3).
 
@@ -174,7 +174,7 @@ cazh/
 
 ```sh
 bun run engine:test    # 18 Blood tests: rules, scoring, clears, refill, game over, fuzz
-bun run test           # 15 Vitest tests: helpers, cover art, compiled WASM ABI scenarios
+bun run test           # 18 Vitest tests: helpers, cover art, WASM ABI scenarios, new:game scaffolder
 bun run test:e2e       # 13 Playwright tests in headless Chromium
 bun run typecheck
 bun run build

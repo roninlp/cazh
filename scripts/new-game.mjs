@@ -215,7 +215,7 @@ import { Brand } from '../../platform/Brand';
 import { ArrowLeft } from '../../platform/icons';
 import './game.css';
 
-export function ${toPascal(slug)}Game({ onExit }: GameProps) {
+export function ${toPascal(slug)}Screen({ onExit }: GameProps) {
   return (
     <div className="game-${slug}-page">
       <Brand href="#/" />
@@ -253,7 +253,7 @@ const game: GameDefinition = {
   order: 10,
   bestKey: 'cazh:${slug}:best',
   status: 'live',
-  loadComponent: () => import('./Game').then((module) => ({ default: module.${toPascal(slug)}Game })),
+  loadComponent: () => import('./Game').then((module) => ({ default: module.${toPascal(slug)}Screen })),
   Cover: ${toPascal(slug)}Cover,
 };
 
