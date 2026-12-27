@@ -1,13 +1,13 @@
 [
   {
     "file": "board_base.glb",
-    "bytes": 643136,
+    "bytes": 636336,
     "generator": "Baku native glTF exporter",
     "sceneNodes": [
       "BoardBase"
     ],
     "meshNodes": 1,
-    "primitives": 4,
+    "primitives": 5,
     "materials": [
       {
         "name": "BoardAubergine",
@@ -40,14 +40,28 @@
         "doubleSided": true
       },
       {
-        "name": "BoardPad",
+        "name": "BoardPadA",
         "baseColorFactor": [
-          0.0343,
-          0.0296,
-          0.0513,
+          0.0452,
+          0.0382,
+          0.0666,
           1
         ],
-        "baseColorHex": "#343040ff",
+        "baseColorHex": "#3c3749ff",
+        "metallic": 0,
+        "roughness": 0.36000001430511475,
+        "extensions": [],
+        "doubleSided": true
+      },
+      {
+        "name": "BoardPadB",
+        "baseColorFactor": [
+          0.0252,
+          0.0212,
+          0.0382,
+          1
+        ],
+        "baseColorHex": "#2c2837ff",
         "metallic": 0,
         "roughness": 0.36000001430511475,
         "extensions": [],
@@ -68,8 +82,8 @@
         "doubleSided": true
       }
     ],
-    "triangles": 12552,
-    "vertices": 11730,
+    "triangles": 12456,
+    "vertices": 11578,
     "attributes": [
       "NORMAL",
       "POSITION",
@@ -104,7 +118,7 @@
   },
   {
     "file": "tile.glb",
-    "bytes": 47848,
+    "bytes": 47844,
     "generator": "Baku native glTF exporter",
     "sceneNodes": [
       "Tile"
@@ -165,7 +179,7 @@
   },
   {
     "file": "shard.glb",
-    "bytes": 8968,
+    "bytes": 8964,
     "generator": "Baku native glTF exporter",
     "sceneNodes": [
       "Shard"
@@ -226,7 +240,7 @@
   },
   {
     "file": "shard_alt.glb",
-    "bytes": 6832,
+    "bytes": 6828,
     "generator": "Baku native glTF exporter",
     "sceneNodes": [
       "ShardAlt"

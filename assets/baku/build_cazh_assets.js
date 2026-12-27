@@ -214,10 +214,11 @@ function buildTileObj(name, mat, col) {
 }
 
 // ---------------------------------------------------------------------------
-// 2. BOARD — one joined mesh with 4 material slots
-//    mats: 0 Aubergine, 1 Recess, 2 Pad, 3 Brass
+// 2. BOARD — one joined mesh with 5 material slots
+//    mats: 0 Aubergine, 1 Recess, 2 PadA (lighter 3x3 checks), 3 PadB (darker checks), 4 Brass
+//    The 3x3 box grouping is shown by alternating pad grays, not by divider bars.
 // ---------------------------------------------------------------------------
-const M_AUB = 0, M_REC = 1, M_PAD = 2, M_BRASS = 3;
+const M_AUB = 0, M_REC = 1, M_PAD_A = 2, M_PAD_B = 3, M_BRASS = 4;
 
 function buildBoardGeo() {
   const g = new Geo();
@@ -292,45 +293,23 @@ function buildBoardGeo() {
     for (let k = 0; k < sec.length; k++) g.band(sec[k], sec[(k + 1) % sec.length], M_BRASS);
   }
 
-  // --- part 4: four raised brass separator bars in the every-3-cell gutters
-  {
-    const w = 0.010, zb = -0.036, z1 = -0.009, zt = -0.004, ch = 0.005, Lh = 2.975;
-    const sec = [
-      [-w, zb], [w, zb], [w, z1], [w - ch, zt], [-w + ch, zt], [-w, z1],
-    ]; // CCW in (lateral, z) -> prism along +axis
-    for (const axis of ['y', 'x']) {
-      for (const c of axis === 'y' ? [-0.33, 0.99] : [-0.33, 0.99]) {
-        const A = [], B = [];
-        for (const [u, z] of sec) {
-          // axis 'x': bar runs along X in the gutter row y = c ; axis 'y': bar runs along Y in the gutter column x = c
-          const pA = axis === 'x' ? [-Lh, c + u, z] : [c - u, -Lh, z];
-          const pB = axis === 'x' ? [Lh, c + u, z] : [c - u, Lh, z];
-          A.push(g.v.push(pA) - 1);
-          B.push(g.v.push(pB) - 1);
-        }
-        for (let i = 0; i < sec.length; i++) {
-          const j = (i + 1) % sec.length;
-          g.face([A[i], A[j], B[j], B[i]], M_BRASS);
-        }
-        g.cap(A, M_BRASS, false);
-        g.cap(B, M_BRASS, true);
-      }
-    }
-  }
-
-  // --- part 5: 81 socket pads (0.60 x 0.60, corner r 0.08, top at Z=0) -------
+  // --- part 4: 81 socket pads (0.60 x 0.60, corner r 0.08, top at Z=0) -------
+  // Pads alternate between two close gray materials by 3x3 box parity (checkerboard), so
+  // neighbouring 3x3 blocks always differ slightly in shade with no divider lines needed.
   {
     for (let row = 0; row < 9; row++) {
       for (let col = 0; col < 9; col++) {
         const cx = (col - 4) * 0.66, cy = (row - 4) * 0.66;
+        const boxRow = Math.floor(row / 3), boxCol = Math.floor(col / 3);
+        const padMat = (boxRow + boxCol) % 2 === 0 ? M_PAD_A : M_PAD_B;
         const NP = 4;
         const ph = 0.300, pr = 0.080, pz0 = -0.034, pz1 = -0.014, pc = 0.014;
         // loft into a temp Geo then translate into the board shell
         const T = new Loft(new Geo(), NP);
-        T.push(ph, pz0, pr, M_PAD);
-        T.push(ph, pz1, pr, M_PAD);
-        T.push(ph - pc, 0.0, pr - pc, M_PAD);
-        T.finish(M_PAD, M_PAD);
+        T.push(ph, pz0, pr, padMat);
+        T.push(ph, pz1, pr, padMat);
+        T.push(ph - pc, 0.0, pr - pc, padMat);
+        T.finish(padMat, padMat);
         const tg = T.g;
         const base = g.v.length;
         for (const p of tg.v) g.v.push([p[0] + cx, p[1] + cy, p[2]]);
@@ -341,12 +320,12 @@ function buildBoardGeo() {
   return g;
 }
 
-function buildBoardObj(matAubergine, matRecess, matPad, matBrass, col) {
+function buildBoardObj(matAubergine, matRecess, matPadA, matPadB, matBrass, col) {
   const geo = buildBoardGeo();
   const me = D.meshes.new('BoardBase');
   me.from_pydata(geo.v, [], geo.f);
   me.update();
-  for (const m of [matAubergine, matRecess, matPad, matBrass]) me.materials.append(m);
+  for (const m of [matAubergine, matRecess, matPadA, matPadB, matBrass]) me.materials.append(m);
   me.polygons.foreach_set('material_index', Int32Array.from(geo.m));
   me.shade_smooth();
   me.set_sharp_from_angle(rad(30));
@@ -441,14 +420,15 @@ const matTile = makeMat('TileWhite', { color: [0.90, 0.90, 0.92], rough: 0.16, c
 const matShard = makeMat('ShardWhite', { color: [0.91, 0.91, 0.94], rough: 0.10, coat: 0.8, coatRough: 0.02, spec: 0.5 });
 const matAub = makeMat('BoardAubergine', { color: hexLin('#271B30'), rough: 0.42, spec: 0.5 });
 const matRec = makeMat('BoardRecess', { color: hexLin('#15101C'), rough: 0.50, spec: 0.45 });
-const matPad = makeMat('BoardPad', { color: hexLin('#343040'), rough: 0.36, spec: 0.5 });
+const matPadA = makeMat('BoardPadA', { color: hexLin('#3C3749'), rough: 0.36, spec: 0.5 });
+const matPadB = makeMat('BoardPadB', { color: hexLin('#2C2837'), rough: 0.36, spec: 0.5 });
 const matBrass = makeMat('BoardBrass', { color: hexLin('#C39B5E'), rough: 0.28, metal: 0.85 });
 
 // tile
 const tile = buildTileObj('Tile', matTile, colAssets);
 
 // board
-const board = buildBoardObj(matAub, matRec, matPad, matBrass, colAssets);
+const board = buildBoardObj(matAub, matRec, matPadA, matPadB, matBrass, colAssets);
 
 // shards
 const shardPts = [

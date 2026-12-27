@@ -7,7 +7,7 @@
       "frame": null,
       "index": 0,
       "label": "hero_board.png",
-      "mean_luma": 0.2646,
+      "mean_luma": 0.2643,
       "near_black": 0.0177,
       "rect": [
         2,
@@ -24,8 +24,8 @@
       "frame": null,
       "index": 1,
       "label": "tile_closeup.png",
-      "mean_luma": 0.576,
-      "near_black": 0.001,
+      "mean_luma": 0.5648,
+      "near_black": 0.0008,
       "rect": [
         804,
         57,
@@ -36,13 +36,13 @@
     },
     {
       "blank": false,
-      "clipped": 0.0005,
+      "clipped": 0.0004,
       "col": 0,
       "frame": null,
       "index": 2,
       "label": "shard_view.png",
-      "mean_luma": 0.4519,
-      "near_black": 0.0002,
+      "mean_luma": 0.4369,
+      "near_black": 0.0003,
       "rect": [
         2,
         714,
@@ -58,7 +58,7 @@
       "frame": null,
       "index": 3,
       "label": "board_top.png",
-      "mean_luma": 0.3363,
+      "mean_luma": 0.3346,
       "near_black": 0.0,
       "rect": [
         804,

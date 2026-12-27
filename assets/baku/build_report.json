@@ -22,9 +22,9 @@
   },
   "board": {
     "object": "BoardBase",
-    "triangles": 12552,
-    "vertices": 6450,
-    "polygons": 7992,
+    "triangles": 12456,
+    "vertices": 6394,
+    "polygons": 7920,
     "bounds_blender_zup": {
       "min": [
         -3.42,
@@ -40,7 +40,8 @@
     "materials": [
       "BoardAubergine",
       "BoardRecess",
-      "BoardPad",
+      "BoardPadA",
+      "BoardPadB",
       "BoardBrass"
     ]
   },
@@ -88,11 +89,11 @@
   },
   "geo_signed_volume": {
     "tile": 0.124605,
-    "board": 18.9698
+    "board": 18.9552
   },
   "geo_tris_build": {
     "tile": 1368,
-    "board": 12552
+    "board": 12456
   },
   "exports": {
     "board_base": {
@@ -113,13 +114,13 @@
           6.840000152587891
         ]
       },
-      "bytes": 643136,
+      "bytes": 636336,
       "degenerate_tris": 0,
       "non_manifold_edges": 0,
       "objects": 1,
       "path": "/home/ronin/Projects/cazh/public/models/board_base.glb",
-      "triangles": 12552,
-      "vertices": 11730
+      "triangles": 12456,
+      "vertices": 11578
     },
     "tile": {
       "bounds_yup": {
@@ -139,7 +140,7 @@
           0.599990725517273
         ]
       },
-      "bytes": 47848,
+      "bytes": 47844,
       "degenerate_tris": 0,
       "non_manifold_edges": 0,
       "objects": 1,
@@ -165,7 +166,7 @@
           0.12602464854717255
         ]
       },
-      "bytes": 8968,
+      "bytes": 8964,
       "degenerate_tris": 0,
       "non_manifold_edges": 0,
       "objects": 1,
@@ -191,7 +192,7 @@
           0.16674482822418213
         ]
       },
-      "bytes": 6832,
+      "bytes": 6828,
       "degenerate_tris": 0,
       "non_manifold_edges": 0,
       "objects": 1,

@@ -7,10 +7,10 @@ Final game assets for cazh's first game **Blocks**, modelled and exported with *
 
 | Final GLB (`public/models/`) | Object / mesh name | Triangles | Exported verts | Size |
 |---|---|---:|---:|---:|
-| `board_base.glb` | `BoardBase` | 12,552 | 11,730 | 643,136 B |
-| `tile.glb` | `Tile` | 1,368 | 794 | 47,848 B |
-| `shard.glb` | `Shard` | 212 | 128 | 8,968 B |
-| `shard_alt.glb` | `ShardAlt` | 144 | 92 | 6,832 B |
+| `board_base.glb` | `BoardBase` | 12,456 | 11,578 | 636,336 B |
+| `tile.glb` | `Tile` | 1,368 | 794 | 47,844 B |
+| `shard.glb` | `Shard` | 212 | 128 | 8,964 B |
+| `shard_alt.glb` | `ShardAlt` | 144 | 92 | 6,828 B |
 
 Each GLB holds exactly one mesh node (no lights, cameras, animations, images or temp preview
 tiles), with POSITION, NORMAL, TANGENT, TEXCOORD_0, and Principled materials. All transforms are
@@ -31,6 +31,9 @@ Source / build artifacts in `assets/baku/`:
 - `render_previews.js` — renders the preview stills and contact sheet (Cycles, 160 spp).
 - `verify_glb.mjs` — dependency-free GLB parser (Node) that re-measures bounds, triangle counts,
   attributes, materials and stray content → `glb_verification.json`.
+- Runtime regression guard for the board: `tests/unit/board-asset.test.ts` parses the exported
+  GLB and asserts the alternating pad materials per 3×3 box, the absence of divider bars, and the
+  board bounds the renderer expects.
 - `check_glb_import.js` — round-trip check: imports the 4 exported GLBs into an empty session and
   renders `renders/glb_roundtrip.png`.
 - `build_report.json`, `glb_verification.json`, `renders/render_report.json` — machine-readable
@@ -93,29 +96,31 @@ All bounds below are **glTF Y-up** as exported (`ba.export.glb` and `verify_glb.
 - Pivot: board centre. Blender X,Y ∈ [-3.42, 3.42], Z ∈ [-0.40, +0.044].
 - **Y-up bounds: min `(-3.42, -0.40, -3.42)` → max `(3.42, 0.044, 3.42)`**, footprint
   6.84 × 6.84, height 0.444.
-- Single joined mesh `BoardBase` with 4 material slots:
+- Single joined mesh `BoardBase` with 5 material slots:
   - `BoardAubergine` (`#271B30`, roughness 0.42): main plinth slab + raised rim frame.
   - `BoardRecess` (`#15101C`, roughness 0.50): recessed foot and tray floor / inner rim wall.
-  - `BoardPad` (`#343040`, roughness 0.36): 81 socket pads, 0.60 × 0.60 with corner radius 0.080,
-    0.06 gutters, chamfered 14 mm edge, **top surface exactly at Z = 0.000** (so a tile at Z = 0
-    sits flush; blended into socket floor Z = -0.030).
+  - `BoardPadA` (`#3C3749`, roughness 0.36) and `BoardPadB` (`#2C2837`, roughness 0.36): the 81
+    socket pads, 0.60 × 0.60 with corner radius 0.080, 0.06 gutters, chamfered 14 mm edge,
+    **top surface exactly at Z = 0.000** (so a tile at Z = 0 sits flush; blended into socket
+    floor Z = -0.030). PadA is the slightly lighter gray, PadB the slightly darker gray.
   - `BoardBrass` (`#C39B5E`, metallic 0.85, roughness 0.28): rounded-square inlay ring on the rim
-    top (0.028 wide, top at Z = +0.044) and four 0.020-wide raised separator bars in the 3×3
-    gutters (top at Z = -0.004, base embedded in the tray floor).
+    top only (0.028 wide, top at Z = +0.044). There are no internal divider bars.
 - Layering (bottom → top): recessed foot plinth (h = 3.345, bottom Z = -0.400) → main plinth slab
   (h = 3.42, 30 mm bottom/top roundovers, Z = -0.345…-0.075) → raised rim frame (outer h = 3.38,
   28 mm outer roundover, top Z = +0.036; inner opening h = 2.97 with corner radius 0.17 and an
-  18 mm rounded lip) → tray floor Z = -0.030 → pads → brass inlays. All outer corners are
+  18 mm rounded lip) → tray floor Z = -0.030 → pads → brass rim inlay. All outer corners are
   concentric rounded-square offsets (corner radius 0.375 at the 3.42 footprint) with 8 segments
   per corner; the foot's dark recessed band gives a layered silhouette.
-- 3×3 box grouping: separators sit in the gutters between columns/rows 2|3 and 5|6, i.e. at
-  Blender x ∈ {-0.33, +0.99} and y ∈ {-0.33, +0.99}; in Y-up glTF coordinates the bars run along
-  Z at X ∈ {-0.33, 0.99} and along X at Z ∈ {-0.99, 0.33}. The 0.66 cell pitch is unchanged
-  (padding between all pads stays 0.06).
-- Triangle breakdown (12,552 total): 81 pads = 9,720; foot + plinth slab = 1,224; rim + tray
-  deck = 936; brass inlay ring = 576; 4 separator bars = 96. Every shell is closed; zero
-  degenerate triangles and zero non-manifold edges. No coplanar overlapping faces (pads are based
-  4 mm inside the tray floor; inlays 4 mm inside rim/deck; rim base 5 mm inside the slab).
+- 3×3 box grouping (shade-based, no borders): pads alternate between `BoardPadA` and `BoardPadB`
+  by box parity, `((row / 3) + (col / 3)) % 2`. Boxes (0,0), (0,2), (1,1), (2,0), (2,2) use
+  `BoardPadA` (45 pads, lighter); boxes (0,1), (1,0), (1,2), (2,1) use `BoardPadB` (36 pads,
+  darker). Every pair of touching 3×3 boxes therefore differs slightly in gray, and the 3×3
+  structure reads without any divider lines cutting through the play area. The 0.66 cell pitch
+  and 0.06 gutters are unchanged.
+- Triangle breakdown (12,456 total): 81 pads = 9,720; foot + plinth slab = 1,224; rim + tray
+  deck = 936; brass rim inlay ring = 576. Every shell is closed; zero degenerate triangles and
+  zero non-manifold edges. No coplanar overlapping faces (pads are based 4 mm inside the tray
+  floor; the inlay sits 4 mm inside rim/deck; rim base 5 mm inside the slab).
 - glTF extensions used: `KHR_materials_specular` (only `BoardRecess`, specular 0.45 instead of
   default 0.5). No textures/UV-dependent features; a planar top-down UV is included.
 
@@ -140,8 +145,8 @@ All bounds below are **glTF Y-up** as exported (`ba.export.glb` and `verify_glb.
   counts and bounds; 0 degenerate tris, 0 non-manifold edges, all normals unit length, no
   lights/cameras/animations/images in any GLB (`glb_verification.json`).
 - `renders/glb_roundtrip.png` shows the four GLBs re-imported into an empty Blender session:
-  smooth tile bevels, crisp inset panel, correct board materials, brass inlay, and clean shard
-  facets.
+  smooth tile bevels, crisp inset panel, correct board materials, alternating 3×3 pad grays,
+  brass rim inlay, and clean shard facets.
 - `cazh_assets.blend` re-opened cleanly: 4 mesh objects, no lights/cameras. `scene.validate`
   reports only the expected `missing_camera` (it is an asset-only file; use `cazh_preview.blend`
   for rendering).
@@ -156,7 +161,7 @@ All bounds below are **glTF Y-up** as exported (`ba.export.glb` and `verify_glb.
 | `tile_closeup.png` | `TileCam` | Macro of the tile shoulder, inset top panel and gloss highlights (coral + amber tiles) |
 | `shard_view.png` | `ShardCam` | Both white shard variants resting on pads with tinted copies behind |
 | `shard_macro.png` | `ShardMacroCam` | Tighter macro of the two white shards |
-| `board_top.png` | `TopCam` | Top-down check of the 9×9 pad grid, 3×3 brass separators and inlay ring |
+| `board_top.png` | `TopCam` | Top-down check of the 9×9 pad grid, alternating 3×3 gray checks and rim inlay ring |
 | `contact_sheet.png` | — | 2×2 sheet of hero, tile close-up, shard view, top view (`contact_sheet.cells.json`) |
 | `glb_roundtrip.png` | — | Round-trip render from the exported GLBs in a fresh session |
 
@@ -169,11 +174,14 @@ AgX Medium High Contrast. Preview tiles use temp `Tint_*` materials (coral `#FF5
 - **Board top above Y = 0:** socket pads top out exactly at Y = 0 as specified, but the raised rim
   reaches Y = +0.036 and the brass inlay ring Y = +0.044 so the frame reads as slightly raised.
   Body bottom is Y = -0.400. Footprint is exactly 6.84 × 6.84.
-- **Board triangle count 12,552** is under the ~15k target; pads are the bulk (9,720) because
+- **Board triangle count 12,456** is under the ~15k target; pads are the bulk (9,720) because
   each pad is a closed chamfered rounded square (4 corner segments). Visual style trades rounded
   pad *edges* (crisp 45° chamfer, rounded in plan) for that budget.
-- **3×3 separators on a 9×9 grid are asymmetric** (gutters at -0.33 and +0.99, not ±0.66),
-  which is the correct geometry for 3×3 boxes of 3 cells.
+- **3×3 grouping is shade-based:** five boxes use `BoardPadA` (`#3C3749`, 45 pads) and four use
+  `BoardPadB` (`#2C2837`, 36 pads) in a checkerboard; there are no internal brass divider bars.
+  The outer rim keeps its thin brass inlay ring. An earlier revision shipped misplaced divider
+  bars; this revision removes them and uses alternating gray pads, guarded by
+  `tests/unit/board-asset.test.ts`.
 - **Shard triangle counts** are 212 and 144 (lower end of "a few hundred"), a result of starting
   from 11–12 point convex hulls and a 2-segment bevel.
 - **EEVEE not used for previews:** raytraced EEVEE corrupted tiles on this GPU; Cycles CPU was

@@ -18,7 +18,7 @@ Built with **Blood → WebAssembly** for game rules, **Three.js** for the 3D boa
 
 - **The cazh arcade** — a landing page and auto-discovering game shelf (`src/platform/`). Every folder in `src/games/` that exports a `GameDefinition` becomes a playable, listed game. Adding the next one is one command: `bun run new:game <slug>`.
 - **Blocks** — the first complete game:
-  - 9×9 board arranged as nine 3×3 boxes.
+  - 9×9 board arranged as nine 3×3 boxes, grouped by alternating dark pad grays (a subtle checkerboard) instead of divider borders.
   - Three polyomino pieces per hand, drawn from a curated set of 34 shapes that fit in 3×3. Pieces are placed on empty cells (no rotation, Blockudoku-style).
   - Completing any full 9-cell **row**, 9-cell **column**, or 3×3 **box** clears it. Rows, columns and boxes can overlap in one move; overlapping cells are only counted once.
   - **Combo**: two or more units completed in the same placement.
@@ -174,13 +174,13 @@ cazh/
 
 ```sh
 bun run engine:test    # 18 Blood tests: rules, scoring, clears, refill, game over, fuzz
-bun run test           # 19 Vitest tests: helpers, cover art, WASM ABI scenarios, new:game scaffolder
+bun run test           # 21 Vitest tests: helpers, cover art, WASM ABI, board GLB contract, scaffolder
 bun run test:e2e       # 15 Playwright tests in headless Chromium
 bun run typecheck
 bun run build
 ```
 
-The browser suite covers: landing → game navigation, best-score persistence, deterministic line clears, rack cycling, combo and streak payout UI, drag-and-drop, rejected invalid drops, Escape-to-cancel, keyboard-only play (1–3 pick, arrows move, Enter places), restart confirmation, help dialog with focus trapping/restoration, a complete 14-move game to game over with new-best modal (including landscape-phone scrolling), the engine-load error state, mute persistence, not-found routing, mobile no-overflow layout, and touch tap-to-place.
+The browser suite covers: landing → game navigation, best-score persistence, deterministic line clears, rack cycling, combo and streak payout UI, drag-and-drop, rejected invalid drops, Escape-to-cancel, keyboard-only play (1–3 pick, arrows move, Enter places), restart confirmation, help dialog with focus trapping/restoration, a complete 14-move game to game over with new-best modal (including landscape-phone scrolling), the engine-load error state, mute persistence, not-found routing, mobile no-overflow layout, and touch tap-to-place. Vitest additionally parses the shipped `board_base.glb` to assert that the 3×3 grouping uses alternating pad materials (45 light / 36 dark pads in checkerboard boxes) and that the brass material is only on the outer rim inlay.
 
 Playwright uses a cached Chromium if present (`PLAYWRIGHT_CHROMIUM_EXECUTABLE` overrides it); on a new machine run `bunx playwright install chromium` once.
 
@@ -194,7 +194,7 @@ All game 3D assets were modelled in Blender 5.3 through **Baku** (session `cazh-
 
 | Asset | Role | Y-up dimensions | Tris |
 | --- | --- | --- | ---: |
-| `board_base.glb` | Aubergine tabletop with 81 socket pads, brass inlay, 3×3 separators | 6.84 × 0.444 × 6.84 | 12,552 |
+| `board_base.glb` | Aubergine tabletop with 81 socket pads in alternating 3×3 grays (checkerboard), brass rim inlay, no divider bars | 6.84 × 0.444 × 6.84 | 12,456 |
 | `tile.glb` | Glossy rounded-resin hero tile, bottom-centre pivot | 0.60 × 0.38 × 0.60 | 1,368 |
 | `shard.glb` | Elongated crystal splinter for shatter FX | 0.235 × 0.127 × 0.126 | 212 |
 | `shard_alt.glb` | Broad cleaved crystal chunk for shatter FX | 0.182 × 0.121 × 0.167 | 144 |

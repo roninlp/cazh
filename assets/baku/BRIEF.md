@@ -60,13 +60,16 @@ Blender is Z-up; glTF export converts to Y-up. Build in Blender coordinates:
   - a slightly raised outer rim / frame around the play area with a subtle warm or lighter
     accent line,
   - 81 individual rounded-square socket pads (0.60 × 0.60 with ~0.06 gutters) themed as
-    recessed dark pads; they can be slightly different material / value than the rim so the
-    grid reads clearly when empty,
-  - 3×3 box grouping should be readable: slightly more pronounced separators / seams every
-    3 cells, or a thin raised inlay. Keep empty-board contrast gentle; game tiles must pop.
-- Materials: deep aubergine / obsidian matte-satin board, slightly lighter graphite pads,
-  optional muted brass or pale lavender inlay on the frame. No image textures required.
-  Export Principled materials so GLB carries them.
+    recessed dark pads that read clearly when empty,
+  - 3×3 box grouping must be shown by alternating pad grays in a checkerboard: five boxes use
+    a slightly lighter gray (`BoardPadA`) and four touching boxes use a slightly darker gray
+    (`BoardPadB`), so neighbouring 3×3 blocks never share the same shade. Do NOT use internal
+    divider bars, seams or yellow/brass borders for the 3×3 grouping. Keep empty-board contrast
+    gentle; game tiles must pop.
+- Materials: deep aubergine / obsidian matte-satin board, two close graphite/aubergine pad grays
+  (`BoardPadA` lighter, `BoardPadB` darker), optional muted brass or pale lavender inlay ring on
+  the outer frame only (never between boxes). No image textures required. Export Principled
+  materials so GLB carries them.
 - Keep under ~15k triangles ideally. Clean normals, no z-fighting coplanar overlaps (offset
   pads by a tiny amount if layered).
 - Origin at board centre (X=0, Y=0); Z top around 0.
