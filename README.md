@@ -116,7 +116,7 @@ The jar is 400×560 units with walls at both sides, a floor, and an overflow lin
 - When two fruits of the same tier touch, they merge into the next tier up at their midpoint, with a small upward pop. Bigger fruits are heavier and wider.
 - Merging into tier 1..7 awards `10, 20, 40, 80, 160, 320, 640` points respectively. Two Watermelons (tier 7) touching pop away for `+1,000` instead of merging further.
 - A fruit older than 0.75 s whose top is above the overflow line starts the danger timer; if any fruit remains there for 2.5 s, the round ends. Clearing the line resets the timer.
-- Physics runs at a fixed 120 Hz step in WASM: gravity 1800, mass ∝ r², disk rotational inertia, grippy Coulomb contact friction with rolling across floor/walls/fruit, a modest touch of restitution, rolling resistance and grounded sleep. The same seed + drops replay identically.
+- Physics runs at a fixed 120 Hz step in WASM: gravity 1500, mass ∝ r², disk rotational inertia, grippy Coulomb contact friction with rolling across floor/walls/fruit, a modest touch of restitution, rolling resistance and grounded sleep. The same seed + drops replay identically.
 - ABI: state size, reset, step, drop, canDrop, fruit getters, totals, danger, tier radii/count and a batch-swapped event queue for merge popups/audio. See `engine/fruit-merge/fruit_merge.blood` and `docs/architecture.md`.
 
 ---

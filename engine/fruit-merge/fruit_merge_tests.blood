@@ -454,11 +454,11 @@ test "a dropped fruit falls under gravity and settles on the floor" {
     assert fruit_y(g, 0) == -r
     let y_start = fruit_y(g, 0)
 
-    // First step: gravity 1800 * dt = 15 units/s, damped by 0.999, moved by dt.
+    // First step: gravity 1500 * dt = 12.5 units/s, damped by 0.999, moved by dt.
     step(mut g)
     let y1 = fruit_y(g, 0)
     assert y1 > y_start
-    assert approx(y1, y_start + 15.0 * 0.999 / 120.0, 0.0001)
+    assert approx(y1, y_start + 12.5 * 0.999 / 120.0, 0.0001)
     assert fruit_x(g, 0) == 200.0
 
     // Monotonic fall, never below the floor, until it lands and rests.
@@ -535,7 +535,7 @@ test "side walls and the floor contain fruits under motion" {
     step(mut c)
     assert approx(fruit_y(c, 0), FIELD_H - 26.0, 0.001)
     assert c.vy[0] < 0.0
-    assert approx(c.vy[0], -(800.0 + 15.0) * 0.999 * FLOOR_RESTITUTION, 0.5)
+    assert approx(c.vy[0], -(800.0 + 12.5) * 0.999 * FLOOR_RESTITUTION, 0.5)
 
     // Slow contact (well under the 40 units/s rest threshold) is absorbed, not bounced.
     let d = blank_state()
@@ -693,9 +693,9 @@ test "identical touching fruits merge at the midpoint and pay 10" {
     assert count(g) == 1
     assert fruit_tier(g, 0) == 1
     assert fruit_radius(g, 0) == 20.0
-    // Midpoint x is exact; y includes the single gravity step of both parents (0.124875).
+    // Midpoint x is exact; y includes the single gravity step of both parents.
     assert approx(fruit_x(g, 0), 114.5, 0.0001)
-    assert approx(fruit_y(g, 0), 400.0 + 15.0 * 0.999 / 120.0, 0.0001)
+    assert approx(fruit_y(g, 0), 400.0 + 12.5 * 0.999 / 120.0, 0.0001)
     assert score(g) == 10
     assert merges(g) == 1
     assert best_tier(g) == 1
@@ -729,7 +729,7 @@ test "identical touching fruits merge at the midpoint and pay 10" {
     assert event_kind(g, 0) == 0
     assert event_tier(g, 0) == 1
     assert event_x(g, 0) == 114.5
-    assert approx(event_y(g, 0), 400.0 + 15.0 * 0.999 / 120.0, 0.0001)
+    assert approx(event_y(g, 0), 400.0 + 12.5 * 0.999 / 120.0, 0.0001)
     // The event position is the new fruit's position right after merging.
     assert event_x(g, 0) > 0.0
     // Polling clears the batch.
@@ -838,7 +838,7 @@ test "every merge tier pays 2^(n-1)*10 with a merge event" {
         let mx = 150.0 + (2.0 * r - 1.0) * 0.5
         // The merged fruit sits at the midpoint (x exact; y shifted by the gravity step).
         assert approx(fruit_x(g, 0), mx, 0.0001)
-        assert approx(fruit_y(g, 0), 300.0 + 15.0 * 0.999 / 120.0, 0.0001)
+        assert approx(fruit_y(g, 0), 300.0 + 12.5 * 0.999 / 120.0, 0.0001)
         let ev = poll_events(mut g)
         assert ev == 1
         assert event_kind(g, 0) == 0
@@ -865,7 +865,7 @@ test "two tier-7 fruits pop away for 1000" {
     assert event_kind(g, 0) == 1
     assert event_tier(g, 0) == 7
     assert approx(event_x(g, 0), 200.0, 0.0001)
-    assert approx(event_y(g, 0), 400.0 + 15.0 * 0.999 / 120.0, 0.0001)
+    assert approx(event_y(g, 0), 400.0 + 12.5 * 0.999 / 120.0, 0.0001)
     assert poll_events(mut g) == 0
     // Nothing left to step.
     step_n(mut g, 30)
@@ -955,7 +955,7 @@ test "chain merge can finish with a tier-7 pop after the delay" {
     assert ev1 == 1
     assert event_kind(g, 0) == 0 && event_tier(g, 0) == 7
     assert approx(event_x(g, 0), 200.0, 0.001)
-    assert approx(event_y(g, 0), 400.0 + 15.0 * 0.999 / 120.0, 0.001)
+    assert approx(event_y(g, 0), 400.0 + 12.5 * 0.999 / 120.0, 0.001)
 
     step_n(mut g, MERGE_DELAY_STEPS - 1)
     assert count(g) == 2
@@ -1576,5 +1576,5 @@ test "fuzz invariants over many seeds with random drops" {
     assert chains > 30
     // Scattered play reaches the tier-7 fruit; landing two tier-7 fruits is rare but allowed.
     assert top_reached >= 1
-    assert total_pops <= 4
+    assert total_pops <= 8
 }

@@ -1,4 +1,4 @@
-import { FRUITS, TIER_COUNT } from './fruitCatalog';
+import { FRUITS, TIER_COUNT, type FruitLook } from './fruitCatalog';
 import {
   JAR_HEIGHT,
   JAR_WIDTH,
@@ -18,24 +18,6 @@ function easeOutCubic(t: number): number {
   return 1 - Math.pow(1 - t, 3);
 }
 
-function roundRectPath(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-): void {
-  const radius = Math.min(r, w / 2, h / 2);
-  ctx.beginPath();
-  ctx.moveTo(x + radius, y);
-  ctx.arcTo(x + w, y, x + w, y + h, radius);
-  ctx.arcTo(x + w, y + h, x, y + h, radius);
-  ctx.arcTo(x, y + h, x, y, radius);
-  ctx.arcTo(x, y, x + w, y, radius);
-  ctx.closePath();
-}
-
 function drawLeaf(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -49,32 +31,369 @@ function drawLeaf(
   ctx.rotate(angle);
   ctx.fillStyle = color;
   ctx.beginPath();
-  ctx.ellipse(0, 0, size, size * 0.46, 0, 0, TAU);
+  ctx.moveTo(-size, 0);
+  ctx.quadraticCurveTo(-size * 0.08, -size * 0.64, size, 0);
+  ctx.quadraticCurveTo(-size * 0.08, size * 0.64, -size, 0);
   ctx.fill();
-  ctx.strokeStyle = 'rgba(0, 0, 0, 0.22)';
-  ctx.lineWidth = Math.max(1, size * 0.1);
+
+  ctx.save();
+  ctx.globalAlpha *= 0.32;
+  ctx.fillStyle = '#ffffff';
   ctx.beginPath();
-  ctx.moveTo(-size * 0.72, 0);
-  ctx.lineTo(size * 0.72, 0);
+  ctx.ellipse(-size * 0.08, -size * 0.16, size * 0.56, size * 0.12, -0.08, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+
+  ctx.strokeStyle = 'rgba(0, 0, 0, 0.24)';
+  ctx.lineWidth = Math.max(0.8, size * 0.09);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-size * 0.76, 0);
+  ctx.quadraticCurveTo(0, size * 0.06, size * 0.72, 0);
   ctx.stroke();
   ctx.restore();
 }
 
-function drawStem(
+function drawTwinkle(
   ctx: CanvasRenderingContext2D,
-  cx: number,
-  topY: number,
-  r: number,
+  x: number,
+  y: number,
+  size: number,
   color: string,
+  rotation = 0,
 ): void {
   ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rotation);
+  ctx.fillStyle = color;
+  ctx.beginPath();
+  ctx.moveTo(0, -size);
+  ctx.quadraticCurveTo(size * 0.16, -size * 0.16, size, 0);
+  ctx.quadraticCurveTo(size * 0.16, size * 0.16, 0, size);
+  ctx.quadraticCurveTo(-size * 0.16, size * 0.16, -size, 0);
+  ctx.quadraticCurveTo(-size * 0.16, -size * 0.16, 0, -size);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawTendril(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  color: string,
+  dir: number,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(dir, 1);
   ctx.strokeStyle = color;
-  ctx.lineWidth = Math.max(2, r * 0.11);
+  ctx.lineWidth = Math.max(1, size * 0.16);
   ctx.lineCap = 'round';
   ctx.beginPath();
-  ctx.moveTo(cx, topY + r * 0.24);
-  ctx.quadraticCurveTo(cx + r * 0.04, topY - r * 0.04, cx + r * 0.16, topY - r * 0.14);
+  ctx.moveTo(0, 0);
+  ctx.bezierCurveTo(size * 0.72, -size * 0.38, size * 1.08, size * 0.3, size * 0.55, size * 0.52);
+  ctx.bezierCurveTo(size * 0.22, size * 0.66, size * 0.02, size * 0.26, size * 0.32, size * 0.14);
   ctx.stroke();
+  ctx.restore();
+}
+
+function drawBlossom(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  petal: string,
+  centre: string,
+  rotation = 0,
+): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(rotation);
+  ctx.fillStyle = petal;
+  for (let i = 0; i < 5; i += 1) {
+    ctx.save();
+    ctx.rotate((i * TAU) / 5);
+    ctx.beginPath();
+    ctx.ellipse(0, -size * 0.56, size * 0.32, size * 0.52, 0, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.fillStyle = centre;
+  ctx.beginPath();
+  ctx.arc(0, 0, size * 0.24, 0, TAU);
+  ctx.fill();
+  ctx.restore();
+}
+
+// Normalised berry positions for the tier-2 grape cluster, in units of the fruit radius.
+const GRAPE_BERRIES: Array<[number, number, number]> = [
+  [-0.39, -0.39, 0.38],
+  [0.39, -0.39, 0.38],
+  [-0.51, 0.06, 0.41],
+  [0.0, 0.0, 0.43],
+  [0.51, 0.06, 0.41],
+  [-0.27, 0.51, 0.37],
+  [0.27, 0.51, 0.37],
+];
+
+/** Build the circular body path; the fruit rolls around its centre with `angle`. */
+function traceBodyPath(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  r: number,
+): void {
+  ctx.beginPath();
+  ctx.arc(cx, cy, r, 0, TAU);
+}
+
+function drawTopper(
+  ctx: CanvasRenderingContext2D,
+  tier: number,
+  look: FruitLook,
+  cx: number,
+  cy: number,
+  r: number,
+  angle: number,
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (angle !== 0) ctx.rotate(angle);
+  const stemWidth = Math.max(1.4, r * 0.1);
+  ctx.lineCap = 'round';
+
+  if (tier === 0) {
+    // Cherry: long curling stem with a pair of jaunty leaves.
+    ctx.strokeStyle = '#74402a';
+    ctx.lineWidth = stemWidth;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.84);
+    ctx.bezierCurveTo(r * 0.02, -r * 1.3, r * 0.56, -r * 1.34, r * 0.62, -r * 1.02);
+    ctx.stroke();
+    drawLeaf(ctx, r * 0.64, -r * 1.06, r * 0.34, -0.42, look.leaf);
+    drawLeaf(ctx, r * 0.14, -r * 1.08, r * 0.22, -2.4, look.leaf);
+  } else if (tier === 1) {
+    ctx.strokeStyle = look.leaf;
+    ctx.lineWidth = stemWidth * 0.9;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.82);
+    ctx.quadraticCurveTo(r * 0.02, -r * 1.0, r * 0.1, -r * 1.12);
+    ctx.stroke();
+  } else if (tier === 2) {
+    ctx.strokeStyle = '#6f4a2e';
+    ctx.lineWidth = stemWidth;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.72);
+    ctx.quadraticCurveTo(-r * 0.06, -r * 0.96, r * 0.02, -r * 1.08);
+    ctx.stroke();
+    drawLeaf(ctx, r * 0.55, -r * 0.96, r * 0.32, -0.55, look.leaf);
+    drawTendril(ctx, -r * 0.08, -r * 1.02, r * 0.25, look.leaf, -1);
+  } else if (tier === 3) {
+    ctx.strokeStyle = '#6f4a2e';
+    ctx.lineWidth = stemWidth;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.74);
+    ctx.quadraticCurveTo(r * 0.02, -r * 0.96, -r * 0.04, -r * 1.06);
+    ctx.stroke();
+    drawLeaf(ctx, r * 0.5, -r * 1.0, r * 0.34, -0.5, look.leaf);
+    drawLeaf(ctx, -r * 0.36, -r * 0.98, r * 0.25, -2.55, look.leaf);
+  } else if (tier === 4) {
+    ctx.strokeStyle = '#74432b';
+    ctx.lineWidth = stemWidth;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.74);
+    ctx.quadraticCurveTo(r * 0.06, -r * 0.96, r * 0.1, -r * 1.08);
+    ctx.stroke();
+    drawLeaf(ctx, r * 0.4, -r * 1.02, r * 0.34, -0.48, look.leaf);
+  } else if (tier === 5) {
+    ctx.strokeStyle = '#74432b';
+    ctx.lineWidth = stemWidth;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.76);
+    ctx.quadraticCurveTo(r * 0.04, -r * 0.98, r * 0.1, -r * 1.08);
+    ctx.stroke();
+    drawLeaf(ctx, r * 0.38, -r * 1.03, r * 0.32, -0.5, look.leaf);
+  } else if (tier === 6) {
+    ctx.strokeStyle = '#74432b';
+    ctx.lineWidth = stemWidth;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.74);
+    ctx.quadraticCurveTo(r * 0.04, -r * 0.96, r * 0.08, -r * 1.06);
+    ctx.stroke();
+    drawLeaf(ctx, r * 0.42, -r * 1.0, r * 0.33, -0.45, look.leaf);
+    drawLeaf(ctx, -r * 0.34, -r * 0.98, r * 0.24, -2.55, look.leaf);
+  } else if (tier === 7) {
+    ctx.strokeStyle = '#357a34';
+    ctx.lineWidth = stemWidth;
+    ctx.beginPath();
+    ctx.moveTo(0, -r * 0.72);
+    ctx.bezierCurveTo(r * 0.04, -r * 0.98, r * 0.36, -r * 1.08, r * 0.54, -r * 0.98);
+    ctx.stroke();
+    drawLeaf(ctx, r * 0.42, -r * 1.0, r * 0.32, -0.5, look.leaf);
+    drawTendril(ctx, -r * 0.08, -r * 1.02, r * 0.26, look.leaf, -1);
+  }
+  ctx.restore();
+}
+
+function drawFrontFlair(
+  ctx: CanvasRenderingContext2D,
+  tier: number,
+  look: FruitLook,
+  cx: number,
+  cy: number,
+  r: number,
+  angle: number,
+): void {
+  ctx.save();
+  ctx.translate(cx, cy);
+  if (angle !== 0) ctx.rotate(angle);
+
+  if (tier === 1) {
+    // Strawberry calyx: a leafy crown hugging the top.
+    const topY = -r * 0.8;
+    for (const leafAngle of [-2.9, -2.25, -1.57, -0.89, -0.24]) {
+      ctx.save();
+      ctx.translate(0, topY);
+      ctx.rotate(leafAngle);
+      drawLeaf(ctx, r * 0.16, 0, r * 0.25, 0, look.leaf);
+      ctx.restore();
+    }
+    ctx.fillStyle = 'rgba(35, 110, 55, 0.5)';
+    ctx.beginPath();
+    ctx.arc(0, topY, r * 0.09, 0, TAU);
+    ctx.fill();
+  } else if (tier === 3) {
+    drawBlossom(ctx, -r * 0.38, -r * 0.9, r * 0.16, '#fff6dc', '#ffcf4a', 0.2);
+  } else if (tier === 6) {
+    drawBlossom(ctx, r * 0.46, -r * 0.88, r * 0.14, '#ffe1ea', '#ffd05a', -0.2);
+  } else if (tier === 7) {
+    drawBlossom(ctx, -r * 0.45, -r * 0.82, r * 0.13, '#fff3a6', '#ffb02e', 0.4);
+  }
+  ctx.restore();
+}
+
+function drawFace(
+  ctx: CanvasRenderingContext2D,
+  tier: number,
+  cx: number,
+  cy: number,
+  r: number,
+  angle: number,
+): void {
+  if (r < 10.5) return;
+  const faceY = cy + r * (tier === 2 ? 0.04 : 0);
+
+  ctx.save();
+  if (angle !== 0) {
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+    ctx.translate(-cx, -cy);
+  }
+
+  // Rosy cheeks.
+  for (const dir of [-1, 1]) {
+    const bx = cx + dir * r * 0.45;
+    const by = faceY + r * 0.15;
+    const blush = ctx.createRadialGradient(bx, by, 0, bx, by, r * 0.17);
+    blush.addColorStop(0, 'rgba(255, 105, 145, 0.42)');
+    blush.addColorStop(1, 'rgba(255, 105, 145, 0)');
+    ctx.fillStyle = blush;
+    ctx.beginPath();
+    ctx.ellipse(bx, by, r * 0.17, r * 0.105, 0, 0, TAU);
+    ctx.fill();
+  }
+
+  const ink = '#2b1526';
+  const eyeDx = r * 0.27;
+  const eyeY = faceY - r * 0.02;
+
+  const sparkleEye = (ex: number, ey: number, scale = 1): void => {
+    ctx.fillStyle = ink;
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, r * 0.105 * scale, r * 0.145 * scale, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+    ctx.beginPath();
+    ctx.arc(ex - r * 0.035 * scale, ey - r * 0.055 * scale, r * 0.046 * scale, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.beginPath();
+    ctx.arc(ex + r * 0.035 * scale, ey + r * 0.05 * scale, r * 0.022 * scale, 0, TAU);
+    ctx.fill();
+  };
+
+  const happyEye = (ex: number, ey: number, scale = 1): void => {
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = Math.max(1.1, r * 0.062 * scale);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(ex - r * 0.11 * scale, ey + r * 0.03 * scale);
+    ctx.quadraticCurveTo(ex, ey - r * 0.14 * scale, ex + r * 0.11 * scale, ey + r * 0.03 * scale);
+    ctx.stroke();
+  };
+
+  const dotEye = (ex: number, ey: number, scale = 1): void => {
+    ctx.fillStyle = ink;
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, r * 0.078 * scale, r * 0.105 * scale, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.beginPath();
+    ctx.arc(ex - r * 0.025 * scale, ey - r * 0.035 * scale, r * 0.032 * scale, 0, TAU);
+    ctx.fill();
+  };
+
+  if (tier === 1 || tier === 6) {
+    happyEye(cx - eyeDx, eyeY);
+    happyEye(cx + eyeDx, eyeY);
+  } else if (tier === 2) {
+    sparkleEye(cx - eyeDx, eyeY);
+    happyEye(cx + eyeDx, eyeY);
+  } else if (tier === 5) {
+    dotEye(cx - eyeDx, eyeY);
+    dotEye(cx + eyeDx, eyeY);
+  } else {
+    sparkleEye(cx - eyeDx, eyeY);
+    sparkleEye(cx + eyeDx, eyeY);
+  }
+
+  const openMouth = (w: number, h: number): void => {
+    const my = faceY + r * 0.235;
+    ctx.fillStyle = ink;
+    ctx.beginPath();
+    ctx.ellipse(cx, my, r * w, r * h, 0, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#ff7d9a';
+    ctx.beginPath();
+    ctx.ellipse(cx, my + r * h * 0.42, r * w * 0.62, r * h * 0.42, 0, 0, TAU);
+    ctx.fill();
+  };
+
+  const smileArc = (): void => {
+    ctx.strokeStyle = ink;
+    ctx.lineWidth = Math.max(1.2, r * 0.065);
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(cx, faceY + r * 0.12, r * 0.17, Math.PI * 0.18, Math.PI * 0.82);
+    ctx.stroke();
+  };
+
+  if (tier === 0 || tier === 4) {
+    openMouth(0.105, 0.095);
+  } else if (tier === 1) {
+    openMouth(0.09, 0.08);
+  } else if (tier === 7) {
+    openMouth(0.125, 0.11);
+  } else if (tier === 5) {
+    ctx.fillStyle = ink;
+    ctx.beginPath();
+    ctx.ellipse(cx, faceY + r * 0.23, r * 0.05, r * 0.062, 0, 0, TAU);
+    ctx.fill();
+  } else {
+    smileArc();
+  }
   ctx.restore();
 }
 
@@ -117,20 +436,10 @@ export function drawFruit(
     ctx.fill();
   }
 
-  // Stem/leaf peeking out from behind the top of the fruit; they roll with the fruit.
-  if (look.pattern === 'stem' || look.pattern === 'seeds' || look.pattern === 'leaf') {
-    ctx.save();
-    if (angle !== 0) {
-      ctx.translate(cx, cy);
-      ctx.rotate(angle);
-      ctx.translate(-cx, -cy);
-    }
-    drawStem(ctx, cx, cy - r, r, look.pattern === 'stem' ? look.leaf : '#7a4a2a');
-    drawLeaf(ctx, cx + r * 0.26, cy - r * 0.98, r * 0.34, -0.45, look.leaf);
-    ctx.restore();
-  }
+  // Stems, leaves and tendrils peek out from behind the body and roll with it.
+  drawTopper(ctx, tier, look, cx, cy, r, angle);
 
-  // Sphere body: radial light from the top-left, deeper colour around the bottom-right.
+  // Body silhouette: radial light from the top-left, deeper colour toward the bottom-right.
   const body = ctx.createRadialGradient(
     cx - r * 0.36,
     cy - r * 0.4,
@@ -143,15 +452,13 @@ export function drawFruit(
   body.addColorStop(0.38, look.base);
   body.addColorStop(0.82, look.base);
   body.addColorStop(1, look.dark);
+  traceBodyPath(ctx, cx, cy, r);
   ctx.fillStyle = body;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, TAU);
   ctx.fill();
 
   // Surface details clipped to the fruit body.
   ctx.save();
-  ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.995, 0, TAU);
+  traceBodyPath(ctx, cx, cy, r);
   ctx.clip();
 
   // Rotate surface patterns around the fruit centre so rolling is visible.
@@ -162,67 +469,101 @@ export function drawFruit(
     ctx.translate(-cx, -cy);
   }
 
-  if (look.pattern === 'stripes') {
+  if (tier === 2) {
+    // Individual grape berries inside the cluster: soft seams and tiny glints.
+    for (const [bx, by, br] of GRAPE_BERRIES) {
+      const gx = cx + bx * r;
+      const gy = cy + by * r;
+      const gr = br * r;
+      ctx.strokeStyle = 'rgba(45, 16, 92, 0.24)';
+      ctx.lineWidth = Math.max(0.8, r * 0.035);
+      ctx.beginPath();
+      ctx.arc(gx, gy, gr, 0, TAU);
+      ctx.stroke();
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
+      ctx.beginPath();
+      ctx.ellipse(gx - gr * 0.28, gy - gr * 0.34, gr * 0.32, gr * 0.17, -0.55, 0, TAU);
+      ctx.fill();
+    }
+  } else if (look.pattern === 'stripes') {
+    ctx.save();
+    ctx.globalAlpha *= 0.36;
     ctx.strokeStyle = look.accent;
-    ctx.globalAlpha *= 0.34;
-    ctx.lineWidth = r * 0.13;
+    ctx.lineWidth = r * 0.125;
     ctx.lineCap = 'round';
-    for (const offset of [-0.58, -0.2, 0.2, 0.58]) {
+    for (const offset of [-0.64, -0.3, 0.3, 0.64]) {
       ctx.beginPath();
       ctx.moveTo(cx + offset * r * 0.7, cy - r * 1.1);
-      ctx.quadraticCurveTo(cx + offset * r * 1.6, cy, cx + offset * r * 0.7, cy + r * 1.1);
+      ctx.quadraticCurveTo(cx + offset * r * 1.5, cy, cx + offset * r * 0.7, cy + r * 1.1);
       ctx.stroke();
     }
-    ctx.globalAlpha = alpha * (ctx.globalAlpha / Math.max(alpha, 0.0001));
-    ctx.globalAlpha = alpha;
+    ctx.restore();
   } else if (look.pattern === 'seeds') {
+    ctx.save();
+    ctx.globalAlpha *= 0.88;
     ctx.fillStyle = look.accent;
-    ctx.globalAlpha *= 0.85;
-    for (let row = 0; row < 4; row += 1) {
+    for (let row = 0; row < 5; row += 1) {
       for (let col = 0; col < 5; col += 1) {
         const sx = cx + (col - 2 + (row % 2) * 0.5) * r * 0.3;
-        const sy = cy + (row - 1.4) * r * 0.27;
-        if (Math.hypot(sx - cx, sy - cy) < r * 0.82) {
-          ctx.beginPath();
-          ctx.ellipse(sx, sy, r * 0.042, r * 0.075, 0.2, 0, TAU);
-          ctx.fill();
-        }
+        const sy = cy + (row - 1.65) * r * 0.25;
+        if (Math.hypot(sx - cx, sy - cy) > r * 0.86) continue;
+        const fx = sx - cx;
+        const fy = sy - (cy + r * 0.08);
+        if ((fx * fx) / (0.38 * r * 0.38 * r) + (fy * fy) / (0.34 * r * 0.34 * r) < 1) continue;
+        ctx.beginPath();
+        ctx.ellipse(sx, sy, r * 0.04, r * 0.072, 0.2, 0, TAU);
+        ctx.fill();
       }
     }
-    ctx.globalAlpha = alpha;
+    ctx.restore();
   } else if (look.pattern === 'citrus') {
-    ctx.globalAlpha *= 0.3;
+    ctx.save();
+    ctx.globalAlpha *= 0.32;
     ctx.fillStyle = look.dark;
-    for (let i = 0; i < 18; i += 1) {
-      const angle = i * 2.399 + 0.4;
-      const dist = Math.sqrt(i / 18) * r * 0.82;
+    for (let i = 0; i < 20; i += 1) {
+      const dotAngle = i * 2.399 + 0.4;
+      const dist = Math.sqrt((i + 1) / 21) * r * 0.8;
       ctx.beginPath();
-      ctx.arc(cx + Math.cos(angle) * dist, cy + Math.sin(angle) * dist, r * 0.035, 0, TAU);
+      ctx.arc(
+        cx + Math.cos(dotAngle) * dist,
+        cy + Math.sin(dotAngle) * dist,
+        r * (i % 3 === 0 ? 0.04 : 0.03),
+        0,
+        TAU,
+      );
       ctx.fill();
     }
-    ctx.globalAlpha = alpha;
+    ctx.restore();
   } else if (look.pattern === 'crease') {
+    ctx.save();
+    ctx.globalAlpha *= 0.38;
     ctx.strokeStyle = look.accent;
-    ctx.globalAlpha *= 0.42;
-    ctx.lineWidth = r * 0.085;
+    ctx.lineWidth = r * 0.08;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(cx + r * 0.08, cy - r * 0.82);
-    ctx.quadraticCurveTo(cx - r * 0.24, cy, cx + r * 0.12, cy + r * 0.86);
+    ctx.moveTo(cx + r * 0.08, cy - r * 0.84);
+    ctx.quadraticCurveTo(cx - r * 0.2, cy, cx + r * 0.14, cy + r * 0.88);
     ctx.stroke();
-    ctx.globalAlpha = alpha;
+    ctx.restore();
   } else if (look.pattern === 'leaf') {
     // Subtle dimples for apple / pear texture.
-    ctx.globalAlpha *= 0.25;
+    ctx.save();
+    ctx.globalAlpha *= 0.24;
     ctx.fillStyle = look.light;
-    for (let i = 0; i < 10; i += 1) {
-      const angle = i * 2.399;
-      const dist = Math.sqrt((i + 1) / 11) * r * 0.72;
+    for (let i = 0; i < 12; i += 1) {
+      const dimpleAngle = i * 2.399;
+      const dist = Math.sqrt((i + 1) / 13) * r * 0.72;
       ctx.beginPath();
-      ctx.arc(cx + Math.cos(angle) * dist, cy + Math.sin(angle) * dist, r * 0.04, 0, TAU);
+      ctx.arc(
+        cx + Math.cos(dimpleAngle) * dist,
+        cy + Math.sin(dimpleAngle) * dist,
+        r * 0.035,
+        0,
+        TAU,
+      );
       ctx.fill();
     }
-    ctx.globalAlpha = alpha;
+    ctx.restore();
   }
   ctx.restore();
 
@@ -239,51 +580,9 @@ export function drawFruit(
   shade.addColorStop(0.7, 'rgba(0, 0, 0, 0)');
   shade.addColorStop(1, 'rgba(0, 0, 0, 0.34)');
   ctx.fillStyle = shade;
-  ctx.beginPath();
-  ctx.arc(cx, cy, r, 0, TAU);
-  ctx.fill();
-  ctx.restore();
+  ctx.fillRect(cx - r * 1.3, cy - r * 1.3, r * 2.6, r * 2.6);
 
-  // Cute face — it rotates with the fruit so you can read the roll and weight.
-  if (r >= 12) {
-    ctx.save();
-    if (angle !== 0) {
-      ctx.translate(cx, cy);
-      ctx.rotate(angle);
-      ctx.translate(-cx, -cy);
-    }
-    const eyeY = cy - r * 0.02;
-    const eyeDx = r * 0.27;
-    const eyeR = r * 0.1;
-    ctx.fillStyle = '#2b1526';
-    for (const dir of [-1, 1]) {
-      ctx.beginPath();
-      ctx.arc(cx + dir * eyeDx, eyeY, eyeR, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
-      ctx.beginPath();
-      ctx.arc(cx + dir * eyeDx - eyeR * 0.32, eyeY - eyeR * 0.36, eyeR * 0.34, 0, TAU);
-      ctx.fill();
-      ctx.fillStyle = '#2b1526';
-    }
-    // Blush
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
-    for (const dir of [-1, 1]) {
-      ctx.beginPath();
-      ctx.ellipse(cx + dir * r * 0.45, cy + r * 0.18, r * 0.12, r * 0.075, 0, 0, TAU);
-      ctx.fill();
-    }
-    // Smile
-    ctx.strokeStyle = '#2b1526';
-    ctx.lineWidth = Math.max(1.2, r * 0.065);
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.arc(cx, cy + r * 0.14, r * 0.2, Math.PI * 0.2, Math.PI * 0.8);
-    ctx.stroke();
-    ctx.restore();
-  }
-
-  // Glossy specular highlights.
+  // Glossy specular highlights (kept anchored in screen space, clipped to the body).
   ctx.save();
   ctx.translate(cx - r * 0.34, cy - r * 0.42);
   ctx.rotate(-0.62);
@@ -307,6 +606,16 @@ export function drawFruit(
   ctx.beginPath();
   ctx.arc(cx, cy, r * 0.955, Math.PI * 0.08, Math.PI * 0.46);
   ctx.stroke();
+  ctx.restore();
+
+  // Leafy crowns and blossoms sit on top of the body edge.
+  drawFrontFlair(ctx, tier, look, cx, cy, r, angle);
+
+  // Cute face — it rotates with the fruit so you can read the roll and weight.
+  drawFace(ctx, tier, cx, cy, r, angle);
+
+  // A little star twinkle adds sparkle without rotating the lighting.
+  drawTwinkle(ctx, cx + r * 0.55, cy - r * 0.55, r * 0.14, 'rgba(255, 255, 240, 0.82)', 0.2);
 
   ctx.restore();
 }
@@ -644,7 +953,8 @@ export class MergeRenderer {
 
     // Glass jar body
     ctx.save();
-    roundRectPath(ctx, 0, 0, JAR_WIDTH, JAR_HEIGHT, 34);
+    ctx.beginPath();
+    ctx.rect(0, 0, JAR_WIDTH, JAR_HEIGHT);
     ctx.clip();
 
     this.drawBackground(ctx, model);
@@ -683,9 +993,10 @@ export class MergeRenderer {
 
     ctx.restore();
 
-    // Rounded rim / glass edge
+    // Glass rim / edge
     ctx.save();
-    roundRectPath(ctx, 2.5, 2.5, JAR_WIDTH - 5, JAR_HEIGHT - 5, 32);
+    ctx.beginPath();
+    ctx.rect(2.5, 2.5, JAR_WIDTH - 5, JAR_HEIGHT - 5);
     const rim = ctx.createLinearGradient(0, 0, JAR_WIDTH, JAR_HEIGHT);
     rim.addColorStop(0, 'rgba(255, 255, 255, 0.42)');
     rim.addColorStop(0.35, 'rgba(255, 255, 255, 0.12)');
@@ -698,9 +1009,8 @@ export class MergeRenderer {
 
     if (model.gameOver) {
       ctx.save();
-      roundRectPath(ctx, 0, 0, JAR_WIDTH, JAR_HEIGHT, 34);
       ctx.fillStyle = 'rgba(14, 13, 19, 0.45)';
-      ctx.fill();
+      ctx.fillRect(0, 0, JAR_WIDTH, JAR_HEIGHT);
       ctx.restore();
     }
   }

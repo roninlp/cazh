@@ -2,7 +2,7 @@ namespace fruit_merge
 
 // Fruit Merge rules engine: 2D Suika-style fruit merging game.
 //
-// Playfield 400 x 560 units (y down, gravity +1800 units/s^2, floor y = 560, walls x = 0
+// Playfield 400 x 560 units (y down, gravity +1500 units/s^2, floor y = 560, walls x = 0
 // and x = 400, overflow line y = 92). Eight tiers 0..7 with radii 15..72; only tiers 0..2
 // spawn, weighted 50/32/18. Physics runs on a fixed 1/120 s step with semi-implicit Euler
 // integration followed by iterative circle collision resolution. Disks have mass
@@ -38,7 +38,7 @@ const MAX_EVENTS: u32 = 256
 const FIELD_W: f32 = 400.0
 const FIELD_H: f32 = 560.0
 const OVERFLOW_Y: f32 = 92.0
-const GRAVITY: f32 = 1800.0
+const GRAVITY: f32 = 1500.0
 const DT: f32 = 1.0 / 120.0
 const FALLBACK_X: f32 = 200.0
 
@@ -60,9 +60,9 @@ const POP_SCORE: u32 = 1000
 // contact friction so fruit grips surfaces, rolls naturally, and transfers spin on contact.
 const SOLVER_ITERS: u32 = 10
 const POS_CORRECTION: f32 = 0.75
-const PAIR_RESTITUTION: f32 = 0.16
-const WALL_RESTITUTION: f32 = 0.26
-const FLOOR_RESTITUTION: f32 = 0.15
+const PAIR_RESTITUTION: f32 = 0.24
+const WALL_RESTITUTION: f32 = 0.34
+const FLOOR_RESTITUTION: f32 = 0.20
 const REST_VELOCITY: f32 = 40.0
 const PAIR_FRICTION: f32 = 0.45
 const WALL_FRICTION: f32 = 0.55
