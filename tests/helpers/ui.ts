@@ -80,7 +80,7 @@ export async function expectHud(page: Page, oracle: BlocksOracle): Promise<void>
   });
   await expect(page.locator('.mini-stats dd').nth(0)).toHaveText(String(oracle.moves()));
   await expect(page.locator('.mini-stats dd').nth(1)).toHaveText(
-    oracle.bestCombo() > 0 ? `×${oracle.bestCombo()}` : '—',
+    oracle.bestCombo() >= 2 ? `×${oracle.bestCombo()}` : '—',
   );
   await expect(page.locator('.mini-stats dd').nth(2)).toHaveText(String(oracle.totalUnits()));
   await expect(page.locator('.streak-card__value')).toHaveText(

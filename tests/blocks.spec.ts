@@ -201,15 +201,79 @@ test.describe('Blocks — Blood/WASM gameplay', () => {
     tracker.stop();
   });
 
-  test('help dialog explains the rules and closes with Escape', async ({ page }) => {
+  test('help dialog explains the rules, traps focus, and restores it on Escape', async ({ page }) => {
     await openSeed(page, 12345);
-    await page.locator('.header-link').click();
+    const trigger = page.locator('.header-link');
+    await trigger.focus();
+    await page.keyboard.press('Enter');
     const dialog = page.getByRole('dialog');
     await expect(dialog.getByRole('heading', { name: /Clear a line\. Chase the chain\./i })).toBeVisible();
     await expect(dialog).toContainText('Each line or 3×3 box');
     await expect(dialog).toContainText('Combo (n clears at once)');
+    await expect(dialog.getByRole('button', { name: 'Got it' })).toBeFocused();
+
+    // Tab wraps inside the dialog rather than escaping to the page behind it.
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')))).toBe(
+      true,
+    );
+    await page.keyboard.press('Tab');
+    expect(await page.evaluate(() => Boolean(document.activeElement?.closest('[role="dialog"]')))).toBe(
+      true,
+    );
+
     await page.keyboard.press('Escape');
     await expect(dialog).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+  });
+
+  test('keyboard-only play: 1 picks a piece, arrows move the preview, Enter places, Escape cancels', async ({ page }) => {
+    const tracker = trackPageErrors(page);
+    const oracle = await openSeed(page, 12345);
+    const move = oracle.chooseBestMove()!;
+    // Seed 12345 opens with the U pentomino; its greedy first move is top-left (0, 0).
+    expect({ slot: move.slot, row: move.row, col: move.col }).toEqual({ slot: 0, row: 0, col: 0 });
+
+    await page.keyboard.press('1');
+    await expect(page.locator('.tray-slot').nth(0)).toHaveClass(/is-active/);
+    await expect(page.locator('.board-stage')).toBeFocused();
+
+    // A 3x2 piece starts centred at row 3, col 3 (0-based); walk it to the top-left corner.
+    for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowUp');
+    for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('Enter');
+
+    const outcome = oracle.play(move);
+    expect(outcome.ok).toBe(true);
+    await expectHud(page, oracle);
+    await expect(page.locator('.score-card__value')).toHaveText('5');
+    await expect(page.locator('.tray-slot.is-active')).toHaveCount(0);
+    expect(await page.locator('.board-stage').evaluate((el) => el === document.activeElement)).toBe(true);
+
+    // Choose the next piece by number, then cancel it again with Escape.
+    await page.keyboard.press('2');
+    await expect(page.locator('.tray-slot').nth(1)).toHaveClass(/is-active/);
+    await expect(page.locator('.board-stage')).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.tray-slot.is-active')).toHaveCount(0);
+    await expect(page.locator('.score-card__value')).toHaveText('5');
+    expect(tracker.errors).toEqual([]);
+    tracker.stop();
+  });
+
+  test('shows a usable error card if the Blood engine cannot load', async ({ page }) => {
+    await page.route('**/engines/blocks.wasm', (route) =>
+      route.fulfill({ status: 404, contentType: 'text/plain', body: 'missing engine' }),
+    );
+    await page.goto('/#/play/blocks');
+    const card = page.locator('.stage-overlay--error');
+    await expect(card).toBeVisible({ timeout: 25_000 });
+    await expect(card.getByRole('heading', { name: /table didn’t set/i })).toBeVisible();
+    const retry = card.getByRole('button', { name: /Try again/i });
+    const box = await retry.boundingBox();
+    expect(box).not.toBeNull();
+    expect(box!.height).toBeGreaterThanOrEqual(44);
+    expect(box!.width).toBeGreaterThanOrEqual(110);
   });
 
   test('game over shows final stats, banks a new best, and Play again resets', async ({ page }) => {
@@ -241,11 +305,31 @@ test.describe('Blocks — Blood/WASM gameplay', () => {
     await expect(dialog.locator('.gameover__score strong')).toHaveText('434');
     await expect(dialog.locator('.gameover__stats dd').nth(0)).toHaveText(String(oracle.moves()));
     await expect(dialog.locator('.gameover__stats dd').nth(1)).toHaveText(
-      oracle.bestCombo() > 0 ? `×${oracle.bestCombo()}` : '—',
+      oracle.bestCombo() >= 2 ? `×${oracle.bestCombo()}` : '—',
     );
     await expect(dialog.locator('.gameover__stats dd').nth(2)).toHaveText(`×${oracle.bestStreak()}`);
     await expect(dialog.locator('.gameover__stats dd').nth(3)).toHaveText(String(oracle.totalUnits()));
     expect(await page.evaluate(() => window.localStorage.getItem('cazh:blocks:best'))).toBe('434');
+
+    // On a short landscape phone the modal itself must scroll so both actions stay reachable.
+    await page.setViewportSize({ width: 844, height: 390 });
+    const landscape = await dialog.evaluate((element) => {
+      const style = getComputedStyle(element);
+      return {
+        overflowY: style.overflowY,
+        scrollHeight: element.scrollHeight,
+        clientHeight: element.clientHeight,
+      };
+    });
+    expect(['auto', 'scroll']).toContain(landscape.overflowY);
+    expect(landscape.scrollHeight).toBeGreaterThan(landscape.clientHeight);
+    const playAgain = dialog.getByRole('button', { name: 'Play again' });
+    await playAgain.scrollIntoViewIfNeeded();
+    const playAgainBox = await playAgain.boundingBox();
+    expect(playAgainBox).not.toBeNull();
+    expect(playAgainBox!.y).toBeGreaterThanOrEqual(0);
+    expect(playAgainBox!.y + playAgainBox!.height).toBeLessThanOrEqual(390);
+    await page.setViewportSize({ width: 1440, height: 900 });
 
     await dialog.getByRole('button', { name: 'Play again' }).click();
     await expect(dialog).toHaveCount(0);

@@ -40,6 +40,12 @@ import './blocks.css';
 
 const BEST_KEY = 'cazh:blocks:best';
 const GAME_OVER_DELAY = 820;
+const KEY_DELTAS: Record<string, [number, number]> = {
+  ArrowUp: [-1, 0],
+  ArrowDown: [1, 0],
+  ArrowLeft: [0, -1],
+  ArrowRight: [0, 1],
+};
 
 interface HoverState {
   row: number;
@@ -123,9 +129,8 @@ function Dialog({
         ),
       ).filter((element) => element.getClientRects().length > 0);
 
-    if (!node.contains(document.activeElement)) {
-      (focusable()[0] ?? node).focus();
-    }
+    const preferred = node.querySelector<HTMLElement>('[data-autofocus]');
+    (preferred ?? focusable()[0] ?? node).focus();
 
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Tab') return;
@@ -150,7 +155,7 @@ function Dialog({
     node.addEventListener('keydown', onKeyDown);
     return () => {
       node.removeEventListener('keydown', onKeyDown);
-      previouslyFocused?.focus?.();
+      if (previouslyFocused && document.contains(previouslyFocused)) previouslyFocused.focus();
     };
   }, []);
 
@@ -237,6 +242,7 @@ export function BlocksGame({ onExit }: GameProps) {
   const activeSlotRef = useRef<number | null>(null);
   const dragRef = useRef<DragState | null>(null);
   const hoverRef = useRef<HoverState | null>(null);
+  const kbdAnchorRef = useRef<{ row: number; col: number } | null>(null);
   const bestRef = useRef(0);
   const initialBestRef = useRef(0);
   const seedRef = useRef<number | undefined>(seedFromLocation());
@@ -263,6 +269,7 @@ export function BlocksGame({ onExit }: GameProps) {
 
   const syncActive = useCallback((slot: number | null) => {
     activeSlotRef.current = slot;
+    if (slot === null) kbdAnchorRef.current = null;
     setActiveSlot(slot);
   }, []);
 
@@ -421,6 +428,57 @@ export function BlocksGame({ onExit }: GameProps) {
       });
     }
     hoverRef.current = { row: anchor.row, col: anchor.col, valid, slot };
+    kbdAnchorRef.current = { row: anchor.row, col: anchor.col };
+  }, []);
+
+  /** Render the keyboard/ghost preview at an anchor and return whether it fits. */
+  const showGhostAt = useCallback((slot: number, row: number, col: number): boolean => {
+    const renderer = rendererRef.current;
+    const piece = rackRef.current[slot];
+    if (!renderer || !piece) return false;
+    const valid = canPlaceOnBoard(piece, row, col, boardRef.current);
+    const previous = hoverRef.current;
+    if (
+      !previous ||
+      previous.row !== row ||
+      previous.col !== col ||
+      previous.valid !== valid ||
+      previous.slot !== slot
+    ) {
+      renderer.setGhost({
+        cells: piece.cells,
+        anchorRow: row,
+        anchorCol: col,
+        color: piece.color,
+        valid,
+      });
+    }
+    hoverRef.current = { row, col, valid, slot };
+    return valid;
+  }, []);
+
+  /**
+   * Keyboard placement cursor: starts centred on the board and remembers the last position
+   * for subsequent pieces. Anchors are clamped so the piece always stays in bounds.
+   */
+  const ensureKbdAnchor = useCallback(
+    (slot: number): { row: number; col: number; valid: boolean; piece: RackPiece } | null => {
+      const piece = rackRef.current[slot];
+      if (!piece) return null;
+      const maxRow = BOARD_SIZE - piece.height;
+      const maxCol = BOARD_SIZE - piece.width;
+      const prev = kbdAnchorRef.current;
+      const row = prev ? Math.min(maxRow, Math.max(0, prev.row)) : Math.floor(maxRow / 2);
+      const col = prev ? Math.min(maxCol, Math.max(0, prev.col)) : Math.floor(maxCol / 2);
+      kbdAnchorRef.current = { row, col };
+      const valid = showGhostAt(slot, row, col);
+      return { row, col, valid, piece };
+    },
+    [showGhostAt],
+  );
+
+  const focusBoard = useCallback(() => {
+    stageRef.current?.focus({ preventScroll: true });
   }, []);
 
   const applyBest = useCallback((score: number) => {
@@ -591,6 +649,7 @@ export function BlocksGame({ onExit }: GameProps) {
     soundRef.current?.unlock();
 
     const wasActive = activeSlotRef.current === slot;
+    kbdAnchorRef.current = null;
     syncActive(slot);
     dragRef.current = {
       slot,
@@ -679,6 +738,46 @@ export function BlocksGame({ onExit }: GameProps) {
     }
   };
 
+  const handleStageKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    const slot = activeSlotRef.current;
+    if (slot === null) return;
+    const current = snapRef.current;
+    const piece = rackRef.current[slot];
+    if (!current || !piece || current.gameOver) return;
+
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      deselect();
+      return;
+    }
+
+    if (event.key === 'Enter' || event.key === ' ' || event.key === 'Spacebar') {
+      event.preventDefault();
+      soundRef.current?.unlock();
+      const cursor = ensureKbdAnchor(slot);
+      if (cursor && cursor.valid) {
+        attemptPlace(slot, cursor.row, cursor.col);
+      } else {
+        soundRef.current?.invalid();
+      }
+      return;
+    }
+
+    const delta = KEY_DELTAS[event.key];
+    if (!delta) return;
+    event.preventDefault();
+    const cursor = ensureKbdAnchor(slot);
+    if (!cursor) return;
+    const row = Math.min(BOARD_SIZE - piece.height, Math.max(0, cursor.row + delta[0]));
+    const col = Math.min(BOARD_SIZE - piece.width, Math.max(0, cursor.col + delta[1]));
+    kbdAnchorRef.current = { row, col };
+    const valid = showGhostAt(slot, row, col);
+    setAnnouncement(
+      `Row ${row + 1}, column ${col + 1}. ${valid ? 'Ready to place.' : 'That spot is blocked.'}`,
+    );
+  };
+
   const handleTrayKeyDown = (slot: number, event: ReactKeyboardEvent<HTMLButtonElement>) => {
     if (event.key !== 'Enter' && event.key !== ' ' && event.key !== 'Spacebar') return;
     event.preventDefault();
@@ -688,10 +787,47 @@ export function BlocksGame({ onExit }: GameProps) {
     if (activeSlotRef.current === slot) {
       deselect();
     } else {
+      kbdAnchorRef.current = null;
       syncActive(slot);
       soundRef.current?.select();
+      focusBoard();
+      const cursor = ensureKbdAnchor(slot);
+      if (cursor) {
+        setAnnouncement(
+          `Piece ${slot + 1} selected at row ${cursor.row + 1}, column ${cursor.col + 1}. ` +
+            `${cursor.valid ? 'Ready to place.' : 'That spot is blocked.'} Use the arrow keys to move, Enter to place, Escape to cancel.`,
+        );
+      }
     }
   };
+
+  // Keyboard-only flow: 1, 2 or 3 picks a piece and hands the arrow keys to the board.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (showHelp || showRestartConfirm || showGameOver) return;
+      if (event.key !== '1' && event.key !== '2' && event.key !== '3') return;
+      const current = snapRef.current;
+      if (!current || current.gameOver) return;
+      const slot = Number(event.key) - 1;
+      if (!rackRef.current[slot]) return;
+      event.preventDefault();
+      soundRef.current?.unlock();
+      kbdAnchorRef.current = null;
+      syncActive(slot);
+      soundRef.current?.select();
+      focusBoard();
+      const cursor = ensureKbdAnchor(slot);
+      if (cursor) {
+        setAnnouncement(
+          `Piece ${slot + 1} selected at row ${cursor.row + 1}, column ${cursor.col + 1}. ` +
+            `${cursor.valid ? 'Ready to place.' : 'That spot is blocked.'} Use the arrow keys to move, Enter to place, Escape to cancel.`,
+        );
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showHelp, showRestartConfirm, showGameOver, ensureKbdAnchor, focusBoard, syncActive]);
 
   // ---------------------------------------------------------------------------
   // Render
@@ -707,7 +843,15 @@ export function BlocksGame({ onExit }: GameProps) {
   );
   const displayBest = Math.max(best, currentSnap?.score ?? 0);
   const isGameOverBest = Boolean(
-    currentSnap && currentSnap.score > 0 && currentSnap.score > initialBestRef.current,
+    currentSnap &&
+      currentSnap.score > 0 &&
+      (initialBestRef.current === 0 || currentSnap.score > initialBestRef.current),
+  );
+  const matchedBest = Boolean(
+    currentSnap &&
+      currentSnap.score > 0 &&
+      initialBestRef.current > 0 &&
+      currentSnap.score === initialBestRef.current,
   );
   const streakHot = (currentSnap?.streak ?? 0) >= 2;
   const rackHint = activeSlot !== null
@@ -724,7 +868,7 @@ export function BlocksGame({ onExit }: GameProps) {
           <div className="game-header__left">
             <Brand href="#/" small />
             <span className="game-header__divider" aria-hidden="true" />
-            <span className="game-header__game">Blocks</span>
+            <h1 className="game-header__game">Blocks</h1>
             <span className="game-header__tag">Puzzle · 9×9</span>
           </div>
           <div className="game-header__right">
@@ -765,7 +909,6 @@ export function BlocksGame({ onExit }: GameProps) {
             </div>
             <div
               className={`score-card__value ${formatScore(displayScore).length > 7 ? 'is-long' : ''}`}
-              aria-live="polite"
             >
               {formatScore(displayScore)}
             </div>
@@ -802,7 +945,7 @@ export function BlocksGame({ onExit }: GameProps) {
             </div>
             <div>
               <dt>Best combo</dt>
-              <dd>{(currentSnap?.bestCombo ?? 0) > 0 ? `×${currentSnap?.bestCombo}` : '—'}</dd>
+              <dd>{(currentSnap?.bestCombo ?? 0) >= 2 ? `×${currentSnap?.bestCombo}` : '—'}</dd>
             </div>
             <div>
               <dt>Clears</dt>
@@ -825,6 +968,10 @@ export function BlocksGame({ onExit }: GameProps) {
           <div
             ref={stageRef}
             className="board-stage"
+            tabIndex={0}
+            role="group"
+            aria-label="Blocks board. Press 1, 2 or 3 to pick a piece, use the arrow keys to move the preview, press Enter or Space to place it, and Escape to cancel."
+            onKeyDown={handleStageKeyDown}
             onPointerMove={handleStagePointerMove}
             onPointerLeave={handleStagePointerLeave}
             onPointerUp={handleStagePointerUp}
@@ -873,7 +1020,7 @@ export function BlocksGame({ onExit }: GameProps) {
                   <p>{errorMessage}</p>
                   <button
                     type="button"
-                    className="btn btn--lime"
+                    className="btn btn--lime btn--lg"
                     onClick={() => window.location.reload()}
                   >
                     Try again
@@ -993,7 +1140,6 @@ export function BlocksGame({ onExit }: GameProps) {
               className="icon-btn modal__close"
               onClick={() => setShowHelp(false)}
               aria-label="Close how to play"
-              autoFocus
             >
               <Close />
             </button>
@@ -1039,10 +1185,17 @@ export function BlocksGame({ onExit }: GameProps) {
           </div>
 
           <div className="modal__actions">
-            <button type="button" className="btn btn--lime btn--lg" onClick={() => setShowHelp(false)}>
+            <button
+              type="button"
+              className="btn btn--lime btn--lg"
+              onClick={() => setShowHelp(false)}
+              data-autofocus
+            >
               <Play size={17} /> Got it
             </button>
-            <span className="modal__hint">Tip: press Esc to put a selected piece back.</span>
+            <span className="modal__hint">
+              Keyboard: press 1–3 to pick a piece, arrows to move, Enter to place, Esc to cancel.
+            </span>
           </div>
         </Dialog>
       )}
@@ -1076,7 +1229,7 @@ export function BlocksGame({ onExit }: GameProps) {
               type="button"
               className="btn btn--lime btn--lg"
               onClick={resetGame}
-              autoFocus
+              data-autofocus
             >
               <Restart size={17} /> New game
             </button>
@@ -1111,6 +1264,10 @@ export function BlocksGame({ onExit }: GameProps) {
             <div className="new-best">
               <Sparkle size={17} /> New personal best!
             </div>
+          ) : matchedBest ? (
+            <div className="matched-best">
+              <Trophy size={16} /> You matched your best!
+            </div>
           ) : (
             <p className="gameover__sub">
               Your best is <strong>{formatScore(displayBest)}</strong>. Think you can catch it?
@@ -1129,7 +1286,7 @@ export function BlocksGame({ onExit }: GameProps) {
             </div>
             <div>
               <dt>Best combo</dt>
-              <dd>{currentSnap.bestCombo > 0 ? `×${currentSnap.bestCombo}` : '—'}</dd>
+              <dd>{currentSnap.bestCombo >= 2 ? `×${currentSnap.bestCombo}` : '—'}</dd>
             </div>
             <div>
               <dt>Best streak</dt>
@@ -1142,7 +1299,12 @@ export function BlocksGame({ onExit }: GameProps) {
           </dl>
 
           <div className="modal__actions modal__actions--center">
-            <button type="button" className="btn btn--lime btn--lg" onClick={resetGame} autoFocus>
+            <button
+              type="button"
+              className="btn btn--lime btn--lg"
+              onClick={resetGame}
+              data-autofocus
+            >
               <Restart size={17} /> Play again
             </button>
             <button type="button" className="btn btn--ghost btn--lg" onClick={onExit}>

@@ -23,7 +23,7 @@ engine/word-hop/
   word_hop_engine.blood   starter Blood engine with one exported function + a test
 ```
 
-The new game is immediately live at `#/play/word-hop` and appears under “More on the shelf” on the landing page. `order` controls shelf position; the lowest-order live game is the featured hero. Edit `index.ts` to set the title, tagline, genre, duration, tags, accent and copy.
+The new game is immediately live at `#/play/word-hop` and appears under “More on the shelf” on the landing page. `order` controls shelf position; the lowest-order live game is the featured hero, and its hero/header/footer copy is derived from the manifest (set the optional `heroLede` for the sentence after “Start with <title>:”, otherwise `description` is used). Edit `index.ts` to set the title, tagline, genre, duration, tags, accent and copy.
 
 ## 2. Build the game rules in Blood
 

@@ -25,7 +25,7 @@ Built with **Blood → WebAssembly** for game rules, **Three.js** for the 3D boa
   - **Streak**: clears on back-to-back placements. A non-clearing placement resets the streak.
   - Cleared tiles burst into faceted shards, spin, and drop out of view with camera punch and additive light beams.
   - Sound is synthesised with WebAudio (no audio files); mute preference and best score are saved locally.
-  - Works with mouse drag-and-drop, click/tap piece → click/tap square, touch, and keyboard selection (Tab to a piece, Enter/Space, Esc to put it back).
+  - Works with mouse drag-and-drop, click/tap piece → click/tap square, touch, and a full keyboard path: Tab to a piece or press 1–3, arrows move the preview, Enter/Space places, Esc puts it back.
 - **Blood WASM engine** (`engine/blocks/`) — all rules, scoring, rack generation, and clearing live in Blood; the frontend never reimplements rules. Fully unit-tested and compiled to `public/engines/blocks.wasm`.
 - **Baku asset pipeline** (`assets/baku/`) — `.blend` source, Psychoscript rebuild scripts, preview renders, and verification reports for every GLB in `public/models/`.
 
@@ -174,13 +174,13 @@ cazh/
 
 ```sh
 bun run engine:test    # 18 Blood tests: rules, scoring, clears, refill, game over, fuzz
-bun run test           # 18 Vitest tests: helpers, cover art, WASM ABI scenarios, new:game scaffolder
-bun run test:e2e       # 13 Playwright tests in headless Chromium
+bun run test           # 19 Vitest tests: helpers, cover art, WASM ABI scenarios, new:game scaffolder
+bun run test:e2e       # 15 Playwright tests in headless Chromium
 bun run typecheck
 bun run build
 ```
 
-The browser suite covers: landing → game navigation, best-score persistence, deterministic line clears, rack cycling, combo and streak payout UI, drag-and-drop, rejected invalid drops, Escape-to-cancel, restart confirmation, help dialog, a complete 14-move game to game over with new-best modal, mute persistence, not-found routing, mobile no-overflow layout, and touch tap-to-place.
+The browser suite covers: landing → game navigation, best-score persistence, deterministic line clears, rack cycling, combo and streak payout UI, drag-and-drop, rejected invalid drops, Escape-to-cancel, keyboard-only play (1–3 pick, arrows move, Enter places), restart confirmation, help dialog with focus trapping/restoration, a complete 14-move game to game over with new-best modal (including landscape-phone scrolling), the engine-load error state, mute persistence, not-found routing, mobile no-overflow layout, and touch tap-to-place.
 
 Playwright uses a cached Chromium if present (`PLAYWRIGHT_CHROMIUM_EXECUTABLE` overrides it); on a new machine run `bunx playwright install chromium` once.
 

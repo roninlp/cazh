@@ -44,7 +44,7 @@ describe('scripts/new-game.mjs', () => {
 
     const manifest = readFileSync(join(gameDir, 'index.ts'), 'utf8');
     expect(manifest).toContain("id: 'word-hop'");
-    expect(manifest).toContain("title: 'Word Hop'");
+    expect(manifest).toContain('title: "Word Hop"');
     expect(manifest).toContain("bestKey: 'cazh:word-hop:best'");
     expect(manifest).toContain("loadComponent: () => import('./Game')");
     expect(manifest).toContain('module.WordHopScreen');
@@ -52,11 +52,13 @@ describe('scripts/new-game.mjs', () => {
 
     const screen = readFileSync(join(gameDir, 'Game.tsx'), 'utf8');
     expect(screen).toContain('export function WordHopScreen({ onExit }: GameProps)');
+    expect(screen).toContain('<h1>{"Word Hop"}</h1>');
     expect(screen).toContain('onClick={onExit}');
 
     const cover = readFileSync(join(gameDir, 'Cover.tsx'), 'utf8');
     expect(cover).toContain('export function WordHopCover');
     expect(cover).toContain('game-word-hop-cover--${variant}');
+    expect(cover).toContain('{"Word Hop"}</span>');
 
     const pkg = readFileSync(join(engineDir, 'package.blood'), 'utf8');
     expect(pkg).toContain('name: "word_hop_engine"');
@@ -74,10 +76,28 @@ describe('scripts/new-game.mjs', () => {
     runGenerator(root, ['demo-game']);
     const manifest = readFileSync(join(root, 'src', 'games', 'demo-game', 'index.ts'), 'utf8');
     const screen = readFileSync(join(root, 'src', 'games', 'demo-game', 'Game.tsx'), 'utf8');
-    expect(manifest).toContain("title: 'Demo Game'");
+    expect(manifest).toContain('title: "Demo Game"');
     expect(manifest).toContain('module.DemoGameScreen');
     expect(screen).toContain('export function DemoGameScreen');
     expect(manifest).not.toContain('DemoGameGame');
+  });
+
+  it('escapes apostrophes, angle brackets and braces safely in a custom title', () => {
+    const root = makeScratchRepo();
+    const title = `Cat's Cradle <3 {Toe}`;
+    runGenerator(root, ['cats-cradle', '--title', title]);
+
+    const gameDir = join(root, 'src', 'games', 'cats-cradle');
+    const manifest = readFileSync(join(gameDir, 'index.ts'), 'utf8');
+    expect(manifest).toContain(`title: ${JSON.stringify(title)},`);
+
+    const screen = readFileSync(join(gameDir, 'Game.tsx'), 'utf8');
+    expect(screen).toContain(`<h1>{${JSON.stringify(title)}}</h1>`);
+    expect(screen).not.toContain("Cat\\'s Cradle");
+
+    const cover = readFileSync(join(gameDir, 'Cover.tsx'), 'utf8');
+    expect(cover).toContain(`{${JSON.stringify(title)}}</span>`);
+    expect(cover).not.toContain("Cat\\'s Cradle");
   });
 
   it('refuses duplicate slugs and invalid input without writing files', () => {

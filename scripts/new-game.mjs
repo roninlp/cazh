@@ -59,7 +59,10 @@ const title =
     .split('-')
     .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
     .join(' ');
-const safeTitle = title.replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+// JSON.stringify gives a safe JS string literal; inside JSX we emit it as an expression
+// container so apostrophes, angle brackets and braces can never break generated TSX.
+const titleLiteral = JSON.stringify(title);
+const jsxTitle = `{${titleLiteral}}`;
 const snake = slug.replace(/-/g, '_');
 const enginePackage = `${snake}_engine`;
 const exportPrefix = `cazh_${snake}`;
@@ -201,7 +204,7 @@ import './game.css';
 export function ${toPascal(slug)}Cover({ variant }: { variant: CoverVariant }) {
   return (
     <div className={\`game-${slug}-cover game-${slug}-cover--\${variant}\`} aria-hidden="true">
-      <span className="game-${slug}-cover__title">${safeTitle}</span>
+      <span className="game-${slug}-cover__title">${jsxTitle}</span>
     </div>
   );
 }
@@ -221,7 +224,7 @@ export function ${toPascal(slug)}Screen({ onExit }: GameProps) {
       <Brand href="#/" />
       <main className="game-${slug}-card">
         <p className="eyebrow">Fresh on the shelf</p>
-        <h1>${safeTitle}</h1>
+        <h1>${jsxTitle}</h1>
         <p>
           Your game starts here. Build its screen in <code>src/games/${slug}/Game.tsx</code>, wire its
           Blood engine from <code>public/engines/${slug}.wasm</code>, then give it a real cover.
@@ -243,7 +246,7 @@ import { ${toPascal(slug)}Cover } from './Cover';
 
 const game: GameDefinition = {
   id: '${slug}',
-  title: '${safeTitle}',
+  title: ${titleLiteral},
   tagline: 'A brand-new cazh game in the making.',
   description: 'Replace this copy in src/games/${slug}/index.ts.',
   genre: 'Casual',

@@ -139,10 +139,14 @@ export class BoardRenderer {
   private lastFrameTime = 0;
   private time = 0;
   private shake = 0;
+  private readonly reduceMotion: boolean;
 
   private constructor(canvas: HTMLCanvasElement, container: HTMLElement) {
     this.canvas = canvas;
     this.container = container;
+    this.reduceMotion =
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -466,7 +470,11 @@ export class BoardRenderer {
 
   spawnClear(cleared: ClearCell[], units: number, streak: number, rowsMask: number, colsMask: number, boxesMask: number): void {
     if (!cleared.length) return;
-    const perCell = cleared.length > 48 ? 4 : cleared.length > 24 ? 5 : 6;
+    const basePerCell = cleared.length > 48 ? 4 : cleared.length > 24 ? 5 : 6;
+    // With reduced motion, keep the shatter readable but calmer: fewer shards, less spin,
+    // lower launch velocities and no camera shake.
+    const perCell = this.reduceMotion ? Math.min(2, basePerCell) : basePerCell;
+    const spinRange = this.reduceMotion ? 2.2 : 11;
     const variantCounts: [number, number] = [0, 0];
     const currentCounts: [number, number] = [
       this.shards.filter((s) => s.alive && s.variant === 0).length,
@@ -488,8 +496,11 @@ export class BoardRenderer {
         variantCounts[variant] += 1;
         if (currentCounts[variant] + variantCounts[variant] > SHARD_CAPACITY) continue;
 
-        const bloom = randRange(0.6, 1.5) * (units > 1 ? 1.25 : 1);
-        const vy = randRange(2.4, 5.2) + Math.min(2.2, units * 0.35);
+        const bloom =
+          (this.reduceMotion ? 0.3 : 1) * randRange(0.6, 1.5) * (units > 1 ? 1.25 : 1);
+        const vy = this.reduceMotion
+          ? randRange(0.5, 1.4)
+          : randRange(2.4, 5.2) + Math.min(2.2, units * 0.35);
         this.shards.push({
           alive: true,
           variant,
@@ -504,7 +515,11 @@ export class BoardRenderer {
             radial.y * randRange(1.2, 2.8) * bloom + randRange(-0.9, 1.9) + 0.35,
           ),
           rot: new THREE.Vector3(randRange(0, 6.28), randRange(0, 6.28), randRange(0, 6.28)),
-          angVel: new THREE.Vector3(randRange(-11, 11), randRange(-11, 11), randRange(-11, 11)),
+          angVel: new THREE.Vector3(
+            randRange(-spinRange, spinRange),
+            randRange(-spinRange, spinRange),
+            randRange(-spinRange, spinRange),
+          ),
           scale: randRange(1.0, 1.85) * (perCell >= 6 ? 1 : 1.16),
           color: tileColor,
           age: 0,
@@ -557,7 +572,12 @@ export class BoardRenderer {
       mesh.material.side = THREE.DoubleSide;
     }
 
-    this.shake = Math.max(this.shake, Math.min(0.46, 0.08 + 0.05 * units + 0.035 * Math.max(0, streak - 1)));
+    if (!this.reduceMotion) {
+      this.shake = Math.max(
+        this.shake,
+        Math.min(0.46, 0.08 + 0.05 * units + 0.035 * Math.max(0, streak - 1)),
+      );
+    }
   }
 
   private addBeam(

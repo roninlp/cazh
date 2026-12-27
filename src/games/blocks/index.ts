@@ -7,6 +7,8 @@ const blocksGame: GameDefinition = {
   tagline: 'Three pieces, nine lines, zero chill.',
   description:
     'Drop three shapes onto a 9×9 grid. Fill a row, column or 3×3 box to shatter it — then chain clears for combos and streaks.',
+  heroLede:
+    'a tactile 9×9 puzzler with three pieces, big combos and suspiciously strong “one more go” energy.',
   genre: 'Puzzle',
   duration: '~3 min',
   tags: ['3D', 'Endless'],

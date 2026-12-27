@@ -82,6 +82,7 @@
 }
 
 .game-header__game {
+  margin: 0;
   font-family: var(--font-display);
   font-size: 21px;
   font-weight: 760;
@@ -411,6 +412,12 @@
   isolation: isolate;
   user-select: none;
   -webkit-user-select: none;
+}
+
+.board-stage:focus-visible {
+  outline: 2px solid rgba(216, 243, 106, 0.8);
+  outline-offset: -3px;
+  border-radius: 30px;
 }
 
 .board-stage::before {
@@ -1176,7 +1183,8 @@
 .modal--gameover {
   width: min(486px, 100%);
   padding: 34px 32px 30px;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
   text-align: center;
 }
 
@@ -1273,6 +1281,25 @@
   line-height: 1.2;
   transform: rotate(-1.5deg);
   box-shadow: 0 10px 20px -8px rgba(255, 107, 74, 0.6);
+}
+
+.matched-best {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line-strong);
+  background: rgba(246, 239, 228, 0.1);
+  color: var(--cream);
+  font-family: var(--font-body);
+  font-size: 13px;
+  font-weight: 750;
+  line-height: 1.2;
+}
+
+.matched-best svg {
+  color: var(--coral);
 }
 
 .gameover__sub {
@@ -1614,5 +1641,52 @@
 
   .blocks-layout {
     padding-top: 8px;
+  }
+}
+
+@media (max-height: 580px) {
+  .modal--gameover {
+    padding: 18px 24px 16px;
+  }
+
+  .modal--gameover h2 {
+    margin: 6px 0 8px;
+    font-size: 34px;
+  }
+
+  .gameover__burst {
+    max-height: 100%;
+  }
+
+  .new-best,
+  .matched-best {
+    padding: 6px 12px;
+    font-size: 12px;
+  }
+
+  .gameover__score {
+    margin: 10px 0 10px;
+    padding: 9px 14px 8px;
+  }
+
+  .gameover__score strong {
+    font-size: 38px;
+  }
+
+  .gameover__stats {
+    margin-bottom: 12px;
+  }
+
+  .gameover__stats div {
+    padding: 6px 4px;
+  }
+
+  .gameover__stats dd {
+    font-size: 18px;
+  }
+
+  .modal--gameover .btn--lg {
+    padding: 12px 20px;
+    font-size: 14px;
   }
 }

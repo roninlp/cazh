@@ -55,6 +55,10 @@ function Ticker() {
   );
 }
 
+function lowerFirst(text: string): string {
+  return text ? text.charAt(0).toLowerCase() + text.slice(1) : text;
+}
+
 export function ArcadeHome({
   featured,
   initialAnchor,
@@ -86,6 +90,9 @@ export function ArcadeHome({
     liveGames.length <= 1
       ? 'One carefully made game today, more on the way. No feed to scroll, no installs to wait for — just pick a tile and play.'
       : `${liveGames.length} games on the shelf and counting. No feed to scroll, no installs to wait for — just pick a tile and play.`;
+  const heroLede = featured ? (featured.heroLede ?? lowerFirst(featured.description)) : '';
+  const featuredTitle = featured?.title ?? 'now';
+  const asideTitle = featured?.title ?? 'something';
 
   return (
     <div className="home" id="top" ref={topRef}>
@@ -114,13 +121,19 @@ export function ArcadeHome({
               A little game goes a <span className="hero__accent">long way.</span>
             </h1>
             <p className="hero__lede">
-              Meet <strong>cazh</strong> — a growing shelf of pick-up-and-play games. Start with{' '}
-              <strong>Blocks</strong>: a tactile 9×9 puzzler with three pieces, big combos and
-              suspiciously strong “one more go” energy.
+              Meet <strong>cazh</strong> — a growing shelf of pick-up-and-play games.
+              {featured ? (
+                <>
+                  {' '}
+                  Start with <strong>{featured.title}</strong>: {heroLede}
+                </>
+              ) : (
+                ' Something new is always on the way.'
+              )}
             </p>
             <div className="hero__actions">
               <a className="btn btn--lime btn--lg" href={playHref}>
-                <Play size={19} /> Play Blocks
+                <Play size={19} /> Play {featuredTitle}
               </a>
               <a className="btn btn--ghost btn--lg" href="#shelf">
                 Browse the shelf <ArrowRight size={18} />
@@ -204,8 +217,8 @@ export function ArcadeHome({
                 <p className="eyebrow">Next on the shelf</p>
                 <h3>Something new, soon.</h3>
                 <p>
-                  New casual games get added right here as the shelf grows. Finish a round of
-                  Blocks, then check back.
+                  New casual games get added right here as the shelf grows. Finish a round of{' '}
+                  {asideTitle}, then check back.
                 </p>
                 <span className="tag tag--dark">
                   <span className="status-dot status-dot--coral" /> In the workshop
@@ -297,7 +310,7 @@ export function ArcadeHome({
         </div>
         <div className="site-footer__links">
           <a href="#shelf">Arcade</a>
-          <a href={playHref}>Play Blocks</a>
+          <a href={playHref}>Play {featuredTitle}</a>
           <button
             type="button"
             className="link-btn"

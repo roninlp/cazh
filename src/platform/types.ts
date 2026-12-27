@@ -17,6 +17,11 @@ export interface GameDefinition {
   tagline: string;
   /** A sentence or two for the shelf card. */
   description: string;
+  /**
+   * Optional hero sentence used after "Start with <title>: " when this game is the
+   * featured hero. Lowercase opening reads best; falls back to `description`.
+   */
+  heroLede?: string;
   genre: string;
   duration: string;
   tags: string[];
