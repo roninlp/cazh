@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { PHYSICS_PARAMS } from '../src/games/fruit-merge/physicsParams';
 import { trackPageErrors } from './helpers/ui';
 
 async function waitForFruitReady(page: Page): Promise<void> {
@@ -105,6 +106,45 @@ test.describe('Fruit Merge — cazh shelf + Blood physics', () => {
     // Same x is not guaranteed after moving, so assert only that a second fruit dropped cleanly.
     await expect(page.locator('.merge-canvas')).toBeVisible();
     await expect(page.locator('.merge-score-card__value')).not.toHaveText('');
+    expect(tracker.errors).toEqual([]);
+    tracker.stop();
+  });
+
+  test('physics dev panel (?dev=1) tunes gravity live and restores defaults', async ({ page }) => {
+    const tracker = trackPageErrors(page);
+    await page.goto('/#/play/fruit-merge?seed=2&dev=1');
+    await waitForFruitReady(page);
+
+    const panel = page.getByRole('complementary', { name: 'Physics dev tool' });
+    await expect(panel).toBeVisible();
+    const gravityDefault =
+      PHYSICS_PARAMS.find((param) => param.key === 'gravity')?.defaultValue ?? 990;
+    const gravity = panel.getByRole('slider', { name: 'Gravity' });
+    await expect(gravity).toHaveValue(String(gravityDefault));
+    await expect(panel).toContainText('All defaults');
+
+    // Arrow/Home keys drive the focused slider instead of the jar aim.
+    await gravity.focus();
+    await page.keyboard.press('Home');
+    await expect(gravity).toHaveValue('0');
+    await expect(panel).toContainText('0 u/s²');
+    await expect(panel).toContainText('1 changed from default');
+
+    // Auto-drop fills the jar while the panel is open.
+    await panel.getByRole('button', { name: 'Auto-drop' }).click();
+    await expect(panel.getByRole('button', { name: 'Stop auto-drop' })).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.locator('.merge-mini-stats dd').nth(0)).not.toHaveText('0');
+    await panel.getByRole('button', { name: 'Stop auto-drop' }).click();
+
+    await panel.getByRole('button', { name: 'Defaults' }).click();
+    await expect(gravity).toHaveValue(String(gravityDefault));
+    await expect(panel).toContainText('All defaults');
+
+    await panel.getByRole('button', { name: 'Close physics panel' }).click();
+    await expect(panel).toHaveCount(0);
+    await page.getByRole('button', { name: 'Physics' }).click();
+    await expect(panel).toBeVisible();
+
     expect(tracker.errors).toEqual([]);
     tracker.stop();
   });

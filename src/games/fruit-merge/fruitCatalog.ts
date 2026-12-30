@@ -2,7 +2,7 @@ export interface FruitLook {
   name: string;
   /** Main body colour. */
   base: string;
-  /** Light side for the 3D-style radial gradient. */
+  /** Light accent used for merge sparkles and effects. */
   light: string;
   /** Deep shade for the rim / underside. */
   dark: string;
@@ -10,7 +10,7 @@ export interface FruitLook {
   accent: string;
   /** Leaf / stem colour. */
   leaf: string;
-  /** Visual detail drawn inside the glossy 2D circle. */
+  /** Visual detail drawn inside the flat 2D circle. */
   pattern: 'stem' | 'seeds' | 'citrus' | 'leaf' | 'crease' | 'stripes' | 'simple';
 }
 

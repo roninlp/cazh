@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { PHYSICS_PARAMS, PHYSICS_PARAM_COUNT } from '../../src/games/fruit-merge/physicsParams';
 import { FruitOracle } from '../helpers/fruit-oracle';
 
 const WIDTH = 400;
@@ -23,6 +24,20 @@ describe('Fruit Merge WASM engine (public/engines/fruit-merge.wasm)', () => {
     second.reset(2);
     expect(second.snapshot().current).toBe(snap.current);
     expect(second.snapshot().next).toBe(snap.next);
+
+    // The physics dev-panel metadata matches the engine's live-tunable parameter table.
+    expect(first.paramCount()).toBe(PHYSICS_PARAM_COUNT);
+    expect(PHYSICS_PARAMS.map((param) => param.id)).toEqual(
+      Array.from({ length: PHYSICS_PARAM_COUNT }, (_, index) => index),
+    );
+    for (const def of PHYSICS_PARAMS) {
+      expect(first.getParam(def.id)).toBeCloseTo(def.defaultValue, 4);
+    }
+    expect(first.setParam(0, 800)).toBe(true);
+    expect(first.getParam(0)).toBe(800);
+    expect(first.setParam(PHYSICS_PARAM_COUNT, 1)).toBe(false);
+    first.resetParams();
+    expect(first.getParam(0)).toBe(PHYSICS_PARAMS[0].defaultValue);
   });
 
   it('drops, respects the 0.4 s cooldown, merges two cherries into a strawberry (+10) and emits an event', async () => {
@@ -69,39 +84,54 @@ describe('Fruit Merge WASM engine (public/engines/fruit-merge.wasm)', () => {
     expect(again.fruits[0].y).toBeCloseTo(snap.fruits[0].y, 4);
   });
 
-  it('clamps extreme drop positions to the jar walls and never lets fruit escape', async () => {
-    const oracle = await FruitOracle.load();
-    oracle.reset(1);
-    expect(oracle.drop(-500)).toBe(true);
-    oracle.step(300);
-    let snap = oracle.snapshot();
-    expect(snap.fruits).toHaveLength(1);
-    expect(snap.fruits[0].x).toBeCloseTo(snap.fruits[0].radius, 1);
-    expect(snap.fruits[0].y).toBeLessThanOrEqual(HEIGHT - snap.fruits[0].radius + 0.5);
-
-    expect(oracle.canDrop()).toBe(true);
-    expect(oracle.drop(99999)).toBe(true);
-    oracle.step(360);
-    snap = oracle.snapshot();
-    expect(snap.fruits.length).toBeGreaterThanOrEqual(1);
-    for (const fruit of snap.fruits) {
+  it('clamps extreme drop positions and rolls fruit out of the rounded jar corners', async () => {
+    const cornerRadius = 36;
+    const insideJar = (fruit: { x: number; y: number; radius: number }) => {
       expect(fruit.x).toBeGreaterThanOrEqual(fruit.radius - 0.5);
       expect(fruit.x).toBeLessThanOrEqual(WIDTH - fruit.radius + 0.5);
       expect(fruit.y).toBeLessThanOrEqual(HEIGHT - fruit.radius + 0.5);
-    }
-    const rightmost = Math.max(...snap.fruits.map((fruit) => fruit.x + fruit.radius));
-    expect(rightmost).toBeCloseTo(WIDTH, 0);
+      if (fruit.radius < cornerRadius && fruit.y > HEIGHT - cornerRadius) {
+        if (fruit.x < cornerRadius) {
+          const d = Math.hypot(fruit.x - cornerRadius, fruit.y - (HEIGHT - cornerRadius));
+          expect(d).toBeLessThanOrEqual(cornerRadius - fruit.radius + 0.5);
+        } else if (fruit.x > WIDTH - cornerRadius) {
+          const d = Math.hypot(fruit.x - (WIDTH - cornerRadius), fruit.y - (HEIGHT - cornerRadius));
+          expect(d).toBeLessThanOrEqual(cornerRadius - fruit.radius + 0.5);
+        }
+      }
+    };
+
+    const oracle = await FruitOracle.load();
+    oracle.reset(1);
+    expect(oracle.drop(-500)).toBe(true);
+    let snap = oracle.snapshot();
+    expect(snap.fruits).toHaveLength(1);
+    // Spawn x is clamped to the left wall at the fruit's radius.
+    expect(snap.fruits[0].x).toBeCloseTo(snap.fruits[0].radius, 4);
+    oracle.step(300);
+    snap = oracle.snapshot();
+    expect(snap.fruits).toHaveLength(1);
+    insideJar(snap.fruits[0]);
+    // The rounded corner deflects the wall-dropped fruit back into the jar.
+    expect(snap.fruits[0].x).toBeGreaterThan(snap.fruits[0].radius + 40);
+
+    expect(oracle.canDrop()).toBe(true);
+    expect(oracle.drop(99999)).toBe(true);
+    oracle.step(400);
+    snap = oracle.snapshot();
+    expect(snap.fruits.length).toBeGreaterThanOrEqual(1);
+    for (const fruit of snap.fruits) insideJar(fruit);
   });
 
   it('overflows into game over when fruit is dumped without merging and then freezes', async () => {
     const oracle = await FruitOracle.load();
-    oracle.reset(3);
+    oracle.reset(4);
     // Scatter drops across the width at a steady rhythm; eventually the pile (even with merges)
-    // rests above the line long enough to overflow. Rolling fruit finds more merges, so seed 3
-    // takes around 900 drops before the jar fills.
+    // rests above the line long enough to overflow. Rolling fruit finds more merges, so seed 4
+    // takes around 400 drops before the jar fills.
     const dropXs = [15, 385, 60, 340, 110, 290, 35, 365, 160, 240, 85, 315];
     let drops = 0;
-    for (let i = 0; i < 1100 && !oracle.snapshot().gameOver; i += 1) {
+    for (let i = 0; i < 1200 && !oracle.snapshot().gameOver; i += 1) {
       let wait = 0;
       while (!oracle.canDrop() && wait < 400) {
         oracle.step();

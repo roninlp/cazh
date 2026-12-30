@@ -30,6 +30,8 @@ import {
 } from './engine';
 import { FRUITS, TIER_COUNT, clampAimX, fruitName, pointsForEvent } from './fruitCatalog';
 import { FruitIcon } from './FruitIcon';
+import { PhysicsDevPanel } from './PhysicsDevPanel';
+import { isPhysicsDevEnabled } from './physicsParams';
 import { MergeRenderer } from './renderer';
 import './cover.css';
 import './fruit-merge.css';
@@ -122,6 +124,10 @@ export function FruitMerge({ onExit }: GameProps) {
   const pendingDropRef = useRef(false);
   const modalTimerRef = useRef<number | undefined>(undefined);
   const seedRef = useRef<number | undefined>(parseSeedFromLocation());
+  const autoDropRef = useRef(false);
+  const [devMode] = useState(() => isPhysicsDevEnabled());
+  const [physicsOpen, setPhysicsOpen] = useState(() => devMode);
+  const [autoDrop, setAutoDrop] = useState(false);
 
   if (!soundRef.current) soundRef.current = new FruitSound(getSoundEnabled());
 
@@ -195,6 +201,13 @@ export function FruitMerge({ onExit }: GameProps) {
             steps += 1;
           }
           if (steps === 8) accumulator = 0;
+
+          // Dev tool stress-test: keep dropping fruit at random x while auto-drop is on.
+          if (autoDropRef.current && eng.canDrop()) {
+            const margin = 30;
+            const x = margin + Math.random() * (JAR_WIDTH - margin * 2);
+            eng.drop(x);
+          }
 
           // Clicks/taps during the short drop cooldown are buffered as a single queued drop, so a
           // quick double tap still drops the next fruit as soon as the jar is ready.
@@ -316,11 +329,15 @@ export function FruitMerge({ onExit }: GameProps) {
         setShowHelp(false);
         return;
       }
+      if (devMode && physicsOpen) {
+        setPhysicsOpen(false);
+        return;
+      }
       if (!showGameOver) aimXRef.current = JAR_WIDTH / 2;
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [showHelp, showRestartConfirm, showGameOver]);
+  }, [showHelp, showRestartConfirm, showGameOver, devMode, physicsOpen]);
 
   const aimFromPointer = useCallback((clientX: number) => {
     const canvas = canvasRef.current;
@@ -391,8 +408,10 @@ export function FruitMerge({ onExit }: GameProps) {
 
       const target = event.target as HTMLElement | null;
       const onControl = Boolean(target?.closest('button, a, input, select, textarea'));
+      const onField = Boolean(target?.closest('input, select, textarea'));
 
       if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+        if (onField) return;
         event.preventDefault();
         const radius = engine.tierRadii[engine.currentTier()] ?? 20;
         const step = event.key === 'ArrowLeft' ? -16 : 16;
@@ -453,6 +472,14 @@ export function FruitMerge({ onExit }: GameProps) {
     });
   }, []);
 
+  const toggleAutoDrop = useCallback(() => {
+    setAutoDrop((previous) => {
+      const next = !previous;
+      autoDropRef.current = next;
+      return next;
+    });
+  }, []);
+
   const ready = status === 'ready' && hud !== null;
   const currentHud = hud;
   const displayBest = Math.max(best, currentHud?.score ?? 0);
@@ -479,9 +506,6 @@ export function FruitMerge({ onExit }: GameProps) {
 
   return (
     <div className="merge-page">
-      <div className="merge-page__glow merge-page__glow--one" aria-hidden="true" />
-      <div className="merge-page__glow merge-page__glow--two" aria-hidden="true" />
-
       <header className="game-header">
         <div className="game-header__inner">
           <div className="game-header__left">
@@ -601,7 +625,6 @@ export function FruitMerge({ onExit }: GameProps) {
           </div>
 
           <div className="merge-stage">
-            <div className="merge-stage__halo" aria-hidden="true" />
             <canvas
               ref={canvasRef}
               className="merge-canvas"
@@ -889,6 +912,25 @@ export function FruitMerge({ onExit }: GameProps) {
             </button>
           </div>
         </Dialog>
+      )}
+
+      {devMode && status === 'ready' && physicsOpen && engineRef.current && (
+        <PhysicsDevPanel
+          engine={engineRef.current}
+          autoDrop={autoDrop}
+          onToggleAutoDrop={toggleAutoDrop}
+          onResetJar={resetGame}
+          onClose={() => setPhysicsOpen(false)}
+        />
+      )}
+      {devMode && status === 'ready' && !physicsOpen && (
+        <button
+          type="button"
+          className="physics-reopen"
+          onClick={() => setPhysicsOpen(true)}
+        >
+          Physics
+        </button>
       )}
     </div>
   );

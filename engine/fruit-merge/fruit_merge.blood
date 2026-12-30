@@ -2,8 +2,9 @@ namespace fruit_merge
 
 // Fruit Merge rules engine: 2D Suika-style fruit merging game.
 //
-// Playfield 400 x 560 units (y down, gravity +1500 units/s^2, floor y = 560, walls x = 0
-// and x = 400, overflow line y = 92). Eight tiers 0..7 with radii 15..72; only tiers 0..2
+// Playfield 400 x 560 units (y down, gravity +990 units/s^2, floor y = 560, walls x = 0
+// and x = 400, rounded bottom corners of radius 36, overflow line y = 92). Eight tiers
+// 0..7 with radii 15..72; only tiers 0..2
 // spawn, weighted 50/32/18. Physics runs on a fixed 1/120 s step with semi-implicit Euler
 // integration followed by iterative circle collision resolution. Disks have mass
 // proportional to area (r^2) and rotational inertia I = 1/2 m r^2; tangential contact
@@ -37,8 +38,11 @@ const MAX_EVENTS: u32 = 256
 
 const FIELD_W: f32 = 400.0
 const FIELD_H: f32 = 560.0
+// Bottom corners of the jar are rounded; the collision boundary follows that same arc so
+// fruit rolls out of the corners instead of wedging into a square cutout.
+const CORNER_RADIUS: f32 = 36.0
 const OVERFLOW_Y: f32 = 92.0
-const GRAVITY: f32 = 1500.0
+const GRAVITY: f32 = 990.0
 const DT: f32 = 1.0 / 120.0
 const FALLBACK_X: f32 = 200.0
 
@@ -56,29 +60,57 @@ const RADII: [f32; 8] = [15.0, 20.0, 26.0, 33.0, 41.0, 50.0, 60.0, 72.0]
 const MERGE_SCORES: [u32; 8] = [0, 10, 20, 40, 80, 160, 320, 640]
 const POP_SCORE: u32 = 1000
 
-// Solver tuning. Fruit is weighty and settles quickly, with a touch of bounce and strong
-// contact friction so fruit grips surfaces, rolls naturally, and transfers spin on contact.
-const SOLVER_ITERS: u32 = 10
+// Solver tuning. Floaty, bouncy, grippy feel tuned in the physics dev panel: strong pair
+// friction plus wide static grip so fruit clings and settles instead of sliding.
+const SOLVER_ITERS: u32 = 12
 const POS_CORRECTION: f32 = 0.75
-const PAIR_RESTITUTION: f32 = 0.24
+const PAIR_RESTITUTION: f32 = 0.37
 const WALL_RESTITUTION: f32 = 0.34
 const FLOOR_RESTITUTION: f32 = 0.20
 const REST_VELOCITY: f32 = 40.0
-const PAIR_FRICTION: f32 = 0.45
-const WALL_FRICTION: f32 = 0.55
-const FLOOR_FRICTION: f32 = 0.70
+const PAIR_FRICTION: f32 = 1.02
+const WALL_FRICTION: f32 = 0.61
+const FLOOR_FRICTION: f32 = 0.30
+const PAIR_STATIC_GRIP: f32 = 0.90
+const STATIC_SLIP_SPEED: f32 = 260.0
 const AIR_DAMPING: f32 = 0.999
-const SPIN_DAMPING: f32 = 0.99
-const ROLL_DAMPING: f32 = 0.96
-const REST_ROLL_SPEED: f32 = 2.0
-const MAX_SPEED: f32 = 2500.0
+const SPIN_DAMPING: f32 = 0.887
+const ROLL_DAMPING: f32 = 0.898
+const REST_ROLL_SPEED: f32 = 7.0
+const MAX_SPEED: f32 = 700.0
 const MAX_SPIN: f32 = 80.0
 const PI: f32 = 3.14159265
 const TAU: f32 = 6.28318531
 const MERGE_TOLERANCE: f32 = 0.5
-const MERGE_BOUNCE: f32 = 45.0
-const MERGE_MAX_SPEED: f32 = 260.0
-const MERGE_MAX_SPIN: f32 = 12.0
+const MERGE_BOUNCE: f32 = 190.0
+const MERGE_MAX_SPEED: f32 = 720.0
+const MERGE_MAX_SPIN: f32 = 30.0
+
+// Runtime-tunable physics parameters, indexed by the export `cazh_fruit_param_get/set`.
+// Defaults are the constants above; the dev panel can change them live for any one state.
+const PARAM_COUNT: u32 = 21
+const PARAM_GRAVITY: u32 = 0
+const PARAM_SOLVER_ITERS: u32 = 1
+const PARAM_POS_CORRECTION: u32 = 2
+const PARAM_PAIR_RESTITUTION: u32 = 3
+const PARAM_WALL_RESTITUTION: u32 = 4
+const PARAM_FLOOR_RESTITUTION: u32 = 5
+const PARAM_REST_VELOCITY: u32 = 6
+const PARAM_PAIR_FRICTION: u32 = 7
+const PARAM_WALL_FRICTION: u32 = 8
+const PARAM_FLOOR_FRICTION: u32 = 9
+const PARAM_PAIR_STATIC_GRIP: u32 = 10
+const PARAM_STATIC_SLIP_SPEED: u32 = 11
+const PARAM_AIR_DAMPING: u32 = 12
+const PARAM_SPIN_DAMPING: u32 = 13
+const PARAM_ROLL_DAMPING: u32 = 14
+const PARAM_REST_ROLL_SPEED: u32 = 15
+const PARAM_MAX_SPEED: u32 = 16
+const PARAM_MAX_SPIN: u32 = 17
+const PARAM_MERGE_BOUNCE: u32 = 18
+const PARAM_MERGE_MAX_SPEED: u32 = 19
+const PARAM_MERGE_MAX_SPIN: u32 = 20
+const TUNING_MAGIC: u32 = 0x54554e45
 // A newly merged fruit waits this many ticks before it can join another merge, so chain
 // reactions show each intermediate fruit before the next stage.
 const MERGE_DELAY_STEPS: u32 = 12
@@ -113,6 +145,10 @@ pub struct GameState {
     pub dropped: u32
     pub cooldown: u32
     pub overflow_ticks: u32
+    // Live-tunable physics parameters (see PARAM_*). tuning_init gates first-use defaults so
+    // zero-initialised memory and test-constructed states still get the intended constants.
+    pub tuning: [f32; 21]
+    pub tuning_init: u32
     // Presentation events. push_event appends to the pending batch; poll_events moves the
     // pending batch into the readable event_* arrays (oldest first) and returns its size.
     pub pending_count: u32
@@ -125,6 +161,73 @@ pub struct GameState {
     pub event_y: [f32; 256]
     pub event_tier: [u8; 256]
     pub event_kind: [u8; 256]
+}
+
+// ---------------------------------------------------------------------------
+// Runtime physics tuning
+// ---------------------------------------------------------------------------
+
+priv fn default_param(id: u32) -> f32 {
+    if id == PARAM_GRAVITY { return GRAVITY }
+    if id == PARAM_SOLVER_ITERS { return SOLVER_ITERS.to_f32() }
+    if id == PARAM_POS_CORRECTION { return POS_CORRECTION }
+    if id == PARAM_PAIR_RESTITUTION { return PAIR_RESTITUTION }
+    if id == PARAM_WALL_RESTITUTION { return WALL_RESTITUTION }
+    if id == PARAM_FLOOR_RESTITUTION { return FLOOR_RESTITUTION }
+    if id == PARAM_REST_VELOCITY { return REST_VELOCITY }
+    if id == PARAM_PAIR_FRICTION { return PAIR_FRICTION }
+    if id == PARAM_WALL_FRICTION { return WALL_FRICTION }
+    if id == PARAM_FLOOR_FRICTION { return FLOOR_FRICTION }
+    if id == PARAM_PAIR_STATIC_GRIP { return PAIR_STATIC_GRIP }
+    if id == PARAM_STATIC_SLIP_SPEED { return STATIC_SLIP_SPEED }
+    if id == PARAM_AIR_DAMPING { return AIR_DAMPING }
+    if id == PARAM_SPIN_DAMPING { return SPIN_DAMPING }
+    if id == PARAM_ROLL_DAMPING { return ROLL_DAMPING }
+    if id == PARAM_REST_ROLL_SPEED { return REST_ROLL_SPEED }
+    if id == PARAM_MAX_SPEED { return MAX_SPEED }
+    if id == PARAM_MAX_SPIN { return MAX_SPIN }
+    if id == PARAM_MERGE_BOUNCE { return MERGE_BOUNCE }
+    if id == PARAM_MERGE_MAX_SPEED { return MERGE_MAX_SPEED }
+    if id == PARAM_MERGE_MAX_SPIN { return MERGE_MAX_SPIN }
+    0.0
+}
+
+priv fn reset_tuning_values(mut g: GameState) {
+    for i in 0..PARAM_COUNT {
+        g.tuning[i] = default_param(i)
+    }
+    g.tuning_init = TUNING_MAGIC
+}
+
+priv fn ensure_tuning(mut g: GameState) {
+    if g.tuning_init != TUNING_MAGIC {
+        reset_tuning_values(mut g)
+    }
+}
+
+priv fn clamp_param(id: u32, value: f32) -> f32 {
+    if id == PARAM_GRAVITY { return std.f32.clamp(value, 0.0, 5000.0) }
+    if id == PARAM_SOLVER_ITERS { return std.f32.clamp(value, 1.0, 30.0) }
+    if id == PARAM_POS_CORRECTION { return std.f32.clamp(value, 0.0, 1.0) }
+    if id == PARAM_PAIR_RESTITUTION { return std.f32.clamp(value, 0.0, 1.0) }
+    if id == PARAM_WALL_RESTITUTION { return std.f32.clamp(value, 0.0, 1.0) }
+    if id == PARAM_FLOOR_RESTITUTION { return std.f32.clamp(value, 0.0, 1.0) }
+    if id == PARAM_REST_VELOCITY { return std.f32.clamp(value, 0.0, 500.0) }
+    if id == PARAM_PAIR_FRICTION { return std.f32.clamp(value, 0.0, 2.0) }
+    if id == PARAM_WALL_FRICTION { return std.f32.clamp(value, 0.0, 2.0) }
+    if id == PARAM_FLOOR_FRICTION { return std.f32.clamp(value, 0.0, 2.0) }
+    if id == PARAM_PAIR_STATIC_GRIP { return std.f32.clamp(value, 0.0, 1.0) }
+    if id == PARAM_STATIC_SLIP_SPEED { return std.f32.clamp(value, 0.0, 300.0) }
+    if id == PARAM_AIR_DAMPING { return std.f32.clamp(value, 0.9, 1.0) }
+    if id == PARAM_SPIN_DAMPING { return std.f32.clamp(value, 0.8, 1.0) }
+    if id == PARAM_ROLL_DAMPING { return std.f32.clamp(value, 0.8, 1.0) }
+    if id == PARAM_REST_ROLL_SPEED { return std.f32.clamp(value, 0.0, 100.0) }
+    if id == PARAM_MAX_SPEED { return std.f32.clamp(value, 100.0, 20000.0) }
+    if id == PARAM_MAX_SPIN { return std.f32.clamp(value, 1.0, 500.0) }
+    if id == PARAM_MERGE_BOUNCE { return std.f32.clamp(value, 0.0, 1000.0) }
+    if id == PARAM_MERGE_MAX_SPEED { return std.f32.clamp(value, 0.0, 3000.0) }
+    if id == PARAM_MERGE_MAX_SPIN { return std.f32.clamp(value, 0.0, 200.0) }
+    value
 }
 
 // ---------------------------------------------------------------------------
@@ -280,7 +383,8 @@ priv fn apply_surface_contact(
     if vn >= 0.0 {
         return
     }
-    let rep = if -vn > REST_VELOCITY { e } else { 0.0 }
+    let rest_velocity = g.tuning[PARAM_REST_VELOCITY]
+    let rep = if -vn > rest_velocity { e } else { 0.0 }
     let jn = -(1.0 + rep) * vn / inv_m
     g.vx[i] += nx * jn * inv_m
     g.vy[i] += ny * jn * inv_m
@@ -302,11 +406,79 @@ priv fn apply_surface_contact(
     g.spin[i] += inv_i * (-r * jt)
 }
 
+// True when the fruit is in contact with the bottom of the jar (flat floor or a rounded
+// bottom corner). Used for rolling resistance and grounded sleep.
+priv fn on_jar_bottom(g: GameState, i: u32) -> bool {
+    let r = fruit_radius_at(g, i)
+    if g.y[i] + r >= FIELD_H - 0.5 {
+        return true
+    }
+    if r < CORNER_RADIUS && g.y[i] > FIELD_H - CORNER_RADIUS {
+        let cx: f32 = if g.x[i] < CORNER_RADIUS {
+            CORNER_RADIUS
+        } else if g.x[i] > FIELD_W - CORNER_RADIUS {
+            FIELD_W - CORNER_RADIUS
+        } else {
+            return false
+        }
+        let cy = FIELD_H - CORNER_RADIUS
+        let dx = g.x[i] - cx
+        let dy = g.y[i] - cy
+        let max_d = CORNER_RADIUS - r
+        let d2 = dx * dx + dy * dy
+        return d2 >= (max_d - 0.5) * (max_d - 0.5)
+    }
+    false
+}
+
 priv fn solve_bounds(mut g: GameState) {
-    // Final positional clamp so no fruit can end a step outside the playfield.
+    // Final positional clamp so no fruit can end a step outside the rounded jar.
     let n = g.count
     for i in 0..n {
         let r = fruit_radius_at(g, i)
+        // Rounded bottom corners: the centre must stay inside the arc of radius R - r
+        // around each corner centre while its radius still fits inside the corner curve.
+        if r < CORNER_RADIUS && g.y[i] > FIELD_H - CORNER_RADIUS {
+            if g.x[i] < CORNER_RADIUS {
+                let cx = CORNER_RADIUS
+                let cy = FIELD_H - CORNER_RADIUS
+                let dx = g.x[i] - cx
+                let dy = g.y[i] - cy
+                let d2 = dx * dx + dy * dy
+                let max_d = CORNER_RADIUS - r
+                if d2 > max_d * max_d && d2 > 0.000001 {
+                    let d = std.f32.sqrt(d2)
+                    let ox = dx / d
+                    let oy = dy / d
+                    g.x[i] = cx + ox * max_d
+                    g.y[i] = cy + oy * max_d
+                    let vout = g.vx[i] * ox + g.vy[i] * oy
+                    if vout > 0.0 {
+                        g.vx[i] -= ox * vout
+                        g.vy[i] -= oy * vout
+                    }
+                }
+            } else if g.x[i] > FIELD_W - CORNER_RADIUS {
+                let cx = FIELD_W - CORNER_RADIUS
+                let cy = FIELD_H - CORNER_RADIUS
+                let dx = g.x[i] - cx
+                let dy = g.y[i] - cy
+                let d2 = dx * dx + dy * dy
+                let max_d = CORNER_RADIUS - r
+                if d2 > max_d * max_d && d2 > 0.000001 {
+                    let d = std.f32.sqrt(d2)
+                    let ox = dx / d
+                    let oy = dy / d
+                    g.x[i] = cx + ox * max_d
+                    g.y[i] = cy + oy * max_d
+                    let vout = g.vx[i] * ox + g.vy[i] * oy
+                    if vout > 0.0 {
+                        g.vx[i] -= ox * vout
+                        g.vy[i] -= oy * vout
+                    }
+                }
+            }
+        }
         let lo = r
         let hi = FIELD_W - r
         if g.x[i] < lo {
@@ -331,8 +503,15 @@ priv fn solve_bounds(mut g: GameState) {
         // creep forever on residual micro-slip.
         if g.y[i] >= floor_y - 0.1 && std.f32.abs(g.vy[i]) < 1.0 {
             let motion = std.f32.abs(g.vx[i]) + std.f32.abs(g.spin[i]) * r
-            if motion < REST_ROLL_SPEED {
+            if motion < g.tuning[PARAM_REST_ROLL_SPEED] {
                 g.vx[i] = 0.0
+                g.spin[i] = 0.0
+            }
+        } else if on_jar_bottom(g, i) {
+            let motion = std.f32.abs(g.vx[i]) + std.f32.abs(g.vy[i]) + std.f32.abs(g.spin[i]) * r
+            if motion < g.tuning[PARAM_REST_ROLL_SPEED] {
+                g.vx[i] = 0.0
+                g.vy[i] = 0.0
                 g.spin[i] = 0.0
             }
         }
@@ -340,24 +519,67 @@ priv fn solve_bounds(mut g: GameState) {
 }
 
 priv fn solve(mut g: GameState, iters: u32) {
+    let pos_correction = g.tuning[PARAM_POS_CORRECTION]
+    let wall_e = g.tuning[PARAM_WALL_RESTITUTION]
+    let wall_mu = g.tuning[PARAM_WALL_FRICTION]
+    let floor_e = g.tuning[PARAM_FLOOR_RESTITUTION]
+    let floor_mu = g.tuning[PARAM_FLOOR_FRICTION]
+    let pair_e = g.tuning[PARAM_PAIR_RESTITUTION]
+    let pair_mu = g.tuning[PARAM_PAIR_FRICTION]
+    let static_grip = g.tuning[PARAM_PAIR_STATIC_GRIP]
+    let static_slip = g.tuning[PARAM_STATIC_SLIP_SPEED]
+    let rest_velocity = g.tuning[PARAM_REST_VELOCITY]
     for _round in 0..iters {
         let n = g.count
-        // Walls and floor.
+        // Walls, rounded bottom corners and floor.
         for i in 0..n {
             let r = fruit_radius_at(g, i)
+            if r < CORNER_RADIUS && g.y[i] > FIELD_H - CORNER_RADIUS {
+                if g.x[i] < CORNER_RADIUS {
+                    let cx = CORNER_RADIUS
+                    let cy = FIELD_H - CORNER_RADIUS
+                    let dx = g.x[i] - cx
+                    let dy = g.y[i] - cy
+                    let d2 = dx * dx + dy * dy
+                    let max_d = CORNER_RADIUS - r
+                    if d2 > max_d * max_d && d2 > 0.000001 {
+                        let d = std.f32.sqrt(d2)
+                        let ox = dx / d
+                        let oy = dy / d
+                        g.x[i] = cx + ox * max_d
+                        g.y[i] = cy + oy * max_d
+                        apply_surface_contact(mut g, i, -ox, -oy, floor_e, floor_mu)
+                    }
+                } else if g.x[i] > FIELD_W - CORNER_RADIUS {
+                    let cx = FIELD_W - CORNER_RADIUS
+                    let cy = FIELD_H - CORNER_RADIUS
+                    let dx = g.x[i] - cx
+                    let dy = g.y[i] - cy
+                    let d2 = dx * dx + dy * dy
+                    let max_d = CORNER_RADIUS - r
+                    if d2 > max_d * max_d && d2 > 0.000001 {
+                        let d = std.f32.sqrt(d2)
+                        let ox = dx / d
+                        let oy = dy / d
+                        g.x[i] = cx + ox * max_d
+                        g.y[i] = cy + oy * max_d
+                        apply_surface_contact(mut g, i, -ox, -oy, floor_e, floor_mu)
+                    }
+                }
+            }
             let lo = r
             let hi = FIELD_W - r
             if g.x[i] < lo {
                 g.x[i] = lo
-                apply_surface_contact(mut g, i, 1.0, 0.0, WALL_RESTITUTION, WALL_FRICTION)
+                apply_surface_contact(mut g, i, 1.0, 0.0, wall_e, wall_mu)
             } else if g.x[i] > hi {
                 g.x[i] = hi
-                apply_surface_contact(mut g, i, -1.0, 0.0, WALL_RESTITUTION, WALL_FRICTION)
+                apply_surface_contact(mut g, i, -1.0, 0.0, wall_e, wall_mu)
             }
             let floor_y = FIELD_H - r
             if g.y[i] > floor_y {
                 g.y[i] = floor_y
-                apply_surface_contact(mut g, i, 0.0, -1.0, FLOOR_RESTITUTION, FLOOR_FRICTION)
+                apply_surface_contact(mut g, i, 0.0, -1.0, floor_e, floor_mu)
             }
         }
         // Circle-circle contacts: positional correction plus normal/tangential impulses.
@@ -383,11 +605,14 @@ priv fn solve(mut g: GameState, iters: u32) {
                     let inv_ij = inv_inertia_of_radius(rj)
                     let wsum = wi + wj
                     // Positional correction weighted by inverse mass (mass ~ r^2).
-                    let corr = (rsum - d) * POS_CORRECTION / wsum
+                    let corr = (rsum - d) * pos_correction / wsum
                     g.x[i] -= nx * corr * wi
                     g.y[i] -= ny * corr * wi
                     g.x[j] += nx * corr * wj
                     g.y[j] += ny * corr * wj
+                    let tx = -ny
+                    let ty = nx
+                    let denom = wsum + inv_ii * ri * ri + inv_ij * rj * rj
                     // Relative velocity of the two contact points, including spin.
                     // Contact on i is at n*ri, on j at -n*rj: omega x r contributes
                     // (-w*ry, w*rx) to each contact point.
@@ -402,8 +627,8 @@ priv fn solve(mut g: GameState, iters: u32) {
                         // contact for the next stage instead of bouncing apart.
                         let cascade_pair =
                             g.tier[i] == g.tier[j] && (g.merge_wait[i] != 0 || g.merge_wait[j] != 0)
-                        let e = if !cascade_pair && -vn > REST_VELOCITY {
-                            PAIR_RESTITUTION
+                        let e = if !cascade_pair && -vn > rest_velocity {
+                            pair_e
                         } else {
                             0.0
                         }
@@ -413,12 +638,9 @@ priv fn solve(mut g: GameState, iters: u32) {
                         g.vx[j] += nx * jn * wj
                         g.vy[j] += ny * jn * wj
                         // Coulomb-clamped tangential friction impulse with rotational coupling.
-                        let tx = -ny
-                        let ty = nx
                         let vt = rvx * tx + rvy * ty
-                        let denom = wsum + inv_ii * ri * ri + inv_ij * rj * rj
                         let jt = -vt / denom
-                        let limit = PAIR_FRICTION * jn
+                        let limit = pair_mu * jn
                         if jt > limit {
                             jt = limit
                         } else if jt < -limit {
@@ -431,6 +653,27 @@ priv fn solve(mut g: GameState, iters: u32) {
                         // Friction torques: rc_i x (-t*jt) = -ri*jt and rc_j x (t*jt) = -rj*jt.
                         g.spin[i] += inv_ii * (-ri * jt)
                         g.spin[j] += inv_ij * (-rj * jt)
+                    }
+                    // Static-friction grip: once normal contact is resolved, absorb slow
+                    // tangential slip between touching fruit. Without this, a pile under
+                    // pressure keeps creeping/sliding because sequential normal impulses
+                    // from neighbouring contacts reintroduce small tangential velocities.
+                    if static_grip > 0.0 && static_slip > 0.0 {
+                        let si = g.spin[i]
+                        let sj = g.spin[j]
+                        let srvx = (g.vx[j] + sj * ny * rj) - (g.vx[i] - si * ny * ri)
+                        let srvy = (g.vy[j] - sj * nx * rj) - (g.vy[i] + si * nx * ri)
+                        let svt = srvx * tx + srvy * ty
+                        let svt_abs = std.f32.abs(svt)
+                        if svt_abs > 0.000001 && svt_abs < static_slip {
+                            let sjt = -svt / denom * static_grip
+                            g.vx[i] -= tx * sjt * wi
+                            g.vy[i] -= ty * sjt * wi
+                            g.vx[j] += tx * sjt * wj
+                            g.vy[j] += ty * sjt * wj
+                            g.spin[i] += inv_ii * (-ri * sjt)
+                            g.spin[j] += inv_ij * (-rj * sjt)
+                        }
                     }
                 }
             }
@@ -468,7 +711,29 @@ priv fn apply_merge(mut g: GameState, i: u32, j: u32) {
     let r = RADII[nt]
     let x = mx
     let y = my
-    // Keep the merged fruit inside the walls/floor right away for tidy event positions.
+    // Keep the merged fruit inside the rounded walls/floor right away for tidy event positions.
+    if r < CORNER_RADIUS && y > FIELD_H - CORNER_RADIUS {
+        let corner_x: f32 = if x < CORNER_RADIUS {
+            CORNER_RADIUS
+        } else if x > FIELD_W - CORNER_RADIUS {
+            FIELD_W - CORNER_RADIUS
+        } else {
+            x
+        }
+        if corner_x != x {
+            let cx = corner_x
+            let cy = FIELD_H - CORNER_RADIUS
+            let dx = x - cx
+            let dy = y - cy
+            let d2 = dx * dx + dy * dy
+            let max_d = CORNER_RADIUS - r
+            if d2 > max_d * max_d && d2 > 0.000001 {
+                let d = std.f32.sqrt(d2)
+                x = cx + dx / d * max_d
+                y = cy + dy / d * max_d
+            }
+        }
+    }
     if x < r {
         x = r
     } else if x > FIELD_W - r {
@@ -482,10 +747,11 @@ priv fn apply_merge(mut g: GameState, i: u32, j: u32) {
     let r_old = RADII[t]
     let ratio = r_old / r
     let nspin = (g.spin[i] + g.spin[j]) * 0.5 * ratio * ratio * ratio * ratio
-    if nspin > MERGE_MAX_SPIN {
-        nspin = MERGE_MAX_SPIN
-    } else if nspin < -MERGE_MAX_SPIN {
-        nspin = -MERGE_MAX_SPIN
+    let max_spin = g.tuning[PARAM_MERGE_MAX_SPIN]
+    if nspin > max_spin {
+        nspin = max_spin
+    } else if nspin < -max_spin {
+        nspin = -max_spin
     }
     g.angle[i] = (g.angle[i] + g.angle[j]) * 0.5
     g.x[i] = x
@@ -522,17 +788,19 @@ priv fn apply_merge(mut g: GameState, i: u32, j: u32) {
     }
     // Combined velocity plus a modest upward bounce, clamped to keep piles calm. A
     // reserved cascade pair skips the bounce so the two fruits stay touching.
+    let max_speed = g.tuning[PARAM_MERGE_MAX_SPEED]
+    let bounce = g.tuning[PARAM_MERGE_BOUNCE]
     let nvx = base_vx
-    let nvy = if cascade { base_vy } else { base_vy - MERGE_BOUNCE }
-    if nvx > MERGE_MAX_SPEED {
-        nvx = MERGE_MAX_SPEED
-    } else if nvx < -MERGE_MAX_SPEED {
-        nvx = -MERGE_MAX_SPEED
+    let nvy = if cascade { base_vy } else { base_vy - bounce }
+    if nvx > max_speed {
+        nvx = max_speed
+    } else if nvx < -max_speed {
+        nvx = -max_speed
     }
-    if nvy > MERGE_MAX_SPEED {
-        nvy = MERGE_MAX_SPEED
-    } else if nvy < -MERGE_MAX_SPEED {
-        nvy = -MERGE_MAX_SPEED
+    if nvy > max_speed {
+        nvy = max_speed
+    } else if nvy < -max_speed {
+        nvy = -max_speed
     }
     g.vx[i] = nvx
     g.vy[i] = nvy
@@ -640,6 +908,7 @@ pub fn reset(mut g: GameState, seed_lo: u32, seed_hi: u32) {
 
 @overflow(wrap)
 priv fn reset_state(mut g: GameState, seed_lo: u32, seed_hi: u32) {
+    ensure_tuning(mut g)
     for i in 0..MAX_FRUITS {
         g.x[i] = 0.0
         g.y[i] = 0.0
@@ -688,37 +957,44 @@ pub fn step(mut g: GameState) {
 }
 
 priv fn advance(mut g: GameState) {
+    ensure_tuning(mut g)
     if g.game_over != 0 {
         return
     }
     if g.cooldown > 0 {
         g.cooldown -= 1
     }
+    let gravity = g.tuning[PARAM_GRAVITY]
+    let air_damping = g.tuning[PARAM_AIR_DAMPING]
+    let spin_damping = g.tuning[PARAM_SPIN_DAMPING]
+    let roll_damping = g.tuning[PARAM_ROLL_DAMPING]
+    let max_speed = g.tuning[PARAM_MAX_SPEED]
+    let max_spin = g.tuning[PARAM_MAX_SPIN]
+    let iters = std.f32.clamp(g.tuning[PARAM_SOLVER_ITERS], 1.0, 30.0).to_u32()
     let n = g.count
     // Integrate: gravity, light air drag, rolling resistance on grounded spin, position update.
     for i in 0..n {
-        let r = fruit_radius_at(g, i)
-        if g.y[i] + r >= FIELD_H - 0.5 {
-            g.spin[i] *= ROLL_DAMPING
+        if on_jar_bottom(g, i) {
+            g.spin[i] *= roll_damping
         }
-        g.vy[i] += GRAVITY * DT
-        g.vx[i] *= AIR_DAMPING
-        g.vy[i] *= AIR_DAMPING
-        g.spin[i] *= SPIN_DAMPING
-        if g.vx[i] > MAX_SPEED {
-            g.vx[i] = MAX_SPEED
-        } else if g.vx[i] < -MAX_SPEED {
-            g.vx[i] = -MAX_SPEED
+        g.vy[i] += gravity * DT
+        g.vx[i] *= air_damping
+        g.vy[i] *= air_damping
+        g.spin[i] *= spin_damping
+        if g.vx[i] > max_speed {
+            g.vx[i] = max_speed
+        } else if g.vx[i] < -max_speed {
+            g.vx[i] = -max_speed
         }
-        if g.vy[i] > MAX_SPEED {
-            g.vy[i] = MAX_SPEED
-        } else if g.vy[i] < -MAX_SPEED {
-            g.vy[i] = -MAX_SPEED
+        if g.vy[i] > max_speed {
+            g.vy[i] = max_speed
+        } else if g.vy[i] < -max_speed {
+            g.vy[i] = -max_speed
         }
-        if g.spin[i] > MAX_SPIN {
-            g.spin[i] = MAX_SPIN
-        } else if g.spin[i] < -MAX_SPIN {
-            g.spin[i] = -MAX_SPIN
+        if g.spin[i] > max_spin {
+            g.spin[i] = max_spin
+        } else if g.spin[i] < -max_spin {
+            g.spin[i] = -max_spin
         }
         g.x[i] += g.vx[i] * DT
         g.y[i] += g.vy[i] * DT
@@ -735,14 +1011,14 @@ priv fn advance(mut g: GameState) {
         }
     }
     // Resolve contacts, then merge/pop and re-settle until the pile is stable.
-    solve(mut g, SOLVER_ITERS)
+    solve(mut g, iters)
     let guard: u32 = 0
     while guard < MAX_FRUITS {
         guard += 1
         if !merge_pass(mut g) {
             break
         }
-        solve(mut g, SOLVER_ITERS)
+        solve(mut g, iters)
     }
     update_overflow(mut g)
 }
@@ -904,6 +1180,39 @@ pub fn tier_count() -> u32 {
 pub fn tier_radius(g: GameState, tier: u32) -> f32 {
     let _ = g
     radius_of_tier(tier)
+}
+
+// ---------------------------------------------------------------------------
+// Exports: runtime physics tuning
+// ---------------------------------------------------------------------------
+
+@export("cazh_fruit_param_count")
+pub fn param_count() -> u32 {
+    PARAM_COUNT
+}
+
+@export("cazh_fruit_param_get")
+pub fn param_get(mut g: GameState, id: u32) -> f32 {
+    if id >= PARAM_COUNT {
+        return 0.0
+    }
+    ensure_tuning(mut g)
+    g.tuning[id]
+}
+
+@export("cazh_fruit_param_set")
+pub fn param_set(mut g: GameState, id: u32, value: f32) -> u32 {
+    if id >= PARAM_COUNT || std.f32.is_nan(value) {
+        return 0
+    }
+    ensure_tuning(mut g)
+    g.tuning[id] = clamp_param(id, value)
+    1
+}
+
+@export("cazh_fruit_params_reset")
+pub fn params_reset(mut g: GameState) {
+    reset_tuning_values(mut g)
 }
 
 // ---------------------------------------------------------------------------

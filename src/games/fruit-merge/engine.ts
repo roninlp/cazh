@@ -6,6 +6,8 @@
 
 export const JAR_WIDTH = 400;
 export const JAR_HEIGHT = 560;
+/** Bottom-corner radius of the jar; the Blood engine collides against the same arc. */
+export const JAR_CORNER_RADIUS = 36;
 export const OVERFLOW_Y = 92;
 export const STEP_SECONDS = 1 / 120;
 export const MAX_FRUIT_SLOTS = 96;
@@ -76,6 +78,10 @@ interface FruitExports {
   cazh_fruit_event_y: (g: number, index: number) => number;
   cazh_fruit_event_tier: (g: number, index: number) => number;
   cazh_fruit_event_kind: (g: number, index: number) => number;
+  cazh_fruit_param_count: () => number;
+  cazh_fruit_param_get: (g: number, id: number) => number;
+  cazh_fruit_param_set: (g: number, id: number, value: number) => number;
+  cazh_fruit_params_reset: (g: number) => void;
 }
 
 const REQUIRED_EXPORTS: Array<keyof FruitExports> = [
@@ -108,6 +114,10 @@ const REQUIRED_EXPORTS: Array<keyof FruitExports> = [
   'cazh_fruit_event_y',
   'cazh_fruit_event_tier',
   'cazh_fruit_event_kind',
+  'cazh_fruit_param_count',
+  'cazh_fruit_param_get',
+  'cazh_fruit_param_set',
+  'cazh_fruit_params_reset',
 ];
 
 const STATE_ALIGN = 8;
@@ -207,6 +217,24 @@ export class FruitMergeEngine {
 
   currentTier(): number {
     return this.wasm.cazh_fruit_current(this.ptr) >>> 0;
+  }
+
+  /** Number of live-tunable physics parameters exposed by the engine. */
+  paramCount(): number {
+    return this.wasm.cazh_fruit_param_count() >>> 0;
+  }
+
+  getParam(id: number): number {
+    return this.wasm.cazh_fruit_param_get(this.ptr, id);
+  }
+
+  /** Set one physics parameter live (clamped by the engine). Returns false for bad ids/values. */
+  setParam(id: number, value: number): boolean {
+    return (this.wasm.cazh_fruit_param_set(this.ptr, id, value) >>> 0) === 1;
+  }
+
+  resetParams(): void {
+    this.wasm.cazh_fruit_params_reset(this.ptr);
   }
 
   pollEvents(): MergeEvent[] {

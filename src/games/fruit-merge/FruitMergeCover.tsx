@@ -12,7 +12,7 @@ interface StackFruit {
   leaf?: boolean;
 }
 
-// A top-heavy bowl of glossy fruit, drawn with CSS spheres so it stays light on the shelf.
+// A top-heavy bowl of flat fruit, drawn with solid CSS discs so it stays light on the shelf.
 const STACK: StackFruit[] = [
   { tier: 7, left: 19, bottom: 5, size: 46, leaf: true },
   { tier: 6, left: 56, bottom: 9, size: 35, leaf: true },

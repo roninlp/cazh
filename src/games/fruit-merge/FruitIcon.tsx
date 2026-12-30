@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { drawFruitIcon } from './renderer';
 
 /**
- * Small canvas icon drawn with the exact same glossy fruit renderer as the jar.
+ * Small canvas icon drawn with the exact same flat fruit renderer as the jar.
  * Used for the "Up next" preview, the best-fruit badge and the merge ladder.
  */
 export function FruitIcon({

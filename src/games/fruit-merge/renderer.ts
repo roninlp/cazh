@@ -1,5 +1,6 @@
 import { FRUITS, TIER_COUNT, type FruitLook } from './fruitCatalog';
 import {
+  JAR_CORNER_RADIUS,
   JAR_HEIGHT,
   JAR_WIDTH,
   OVERFLOW_Y,
@@ -9,6 +10,47 @@ import {
 
 const TAU = Math.PI * 2;
 const FONT_DISPLAY = "'Bricolage Grotesque Variable', 'Trebuchet MS', sans-serif";
+const JAR_RADIUS = JAR_CORNER_RADIUS;
+
+/** Rounded rectangle path used for the jar silhouette and small UI pills. */
+function traceRoundedRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+/** Flat, friendly cloud puff for the sunny jar backdrop. */
+function drawCloud(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  alpha: number,
+): void {
+  ctx.save();
+  ctx.globalAlpha *= alpha;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(x, y, size * 0.46, 0, TAU);
+  ctx.arc(x + size * 0.5, y - size * 0.2, size * 0.4, 0, TAU);
+  ctx.arc(x + size, y, size * 0.44, 0, TAU);
+  ctx.fill();
+  traceRoundedRect(ctx, x - size * 0.08, y - size * 0.06, size * 1.16, size * 0.48, size * 0.24);
+  ctx.fill();
+  ctx.restore();
+}
 
 function rand(min: number, max: number): number {
   return min + Math.random() * (max - min);
@@ -36,14 +78,6 @@ function drawLeaf(
   ctx.quadraticCurveTo(-size * 0.08, size * 0.64, -size, 0);
   ctx.fill();
 
-  ctx.save();
-  ctx.globalAlpha *= 0.32;
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.ellipse(-size * 0.08, -size * 0.16, size * 0.56, size * 0.12, -0.08, 0, TAU);
-  ctx.fill();
-  ctx.restore();
-
   ctx.strokeStyle = 'rgba(0, 0, 0, 0.24)';
   ctx.lineWidth = Math.max(0.8, size * 0.09);
   ctx.lineCap = 'round';
@@ -51,29 +85,6 @@ function drawLeaf(
   ctx.moveTo(-size * 0.76, 0);
   ctx.quadraticCurveTo(0, size * 0.06, size * 0.72, 0);
   ctx.stroke();
-  ctx.restore();
-}
-
-function drawTwinkle(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  size: number,
-  color: string,
-  rotation = 0,
-): void {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(rotation);
-  ctx.fillStyle = color;
-  ctx.beginPath();
-  ctx.moveTo(0, -size);
-  ctx.quadraticCurveTo(size * 0.16, -size * 0.16, size, 0);
-  ctx.quadraticCurveTo(size * 0.16, size * 0.16, 0, size);
-  ctx.quadraticCurveTo(-size * 0.16, size * 0.16, -size, 0);
-  ctx.quadraticCurveTo(-size * 0.16, -size * 0.16, 0, -size);
-  ctx.closePath();
-  ctx.fill();
   ctx.restore();
 }
 
@@ -126,17 +137,6 @@ function drawBlossom(
   ctx.fill();
   ctx.restore();
 }
-
-// Normalised berry positions for the tier-2 grape cluster, in units of the fruit radius.
-const GRAPE_BERRIES: Array<[number, number, number]> = [
-  [-0.39, -0.39, 0.38],
-  [0.39, -0.39, 0.38],
-  [-0.51, 0.06, 0.41],
-  [0.0, 0.0, 0.43],
-  [0.51, 0.06, 0.41],
-  [-0.27, 0.51, 0.37],
-  [0.27, 0.51, 0.37],
-];
 
 /** Build the circular body path; the fruit rolls around its centre with `angle`. */
 function traceBodyPath(
@@ -292,56 +292,53 @@ function drawFace(
     ctx.translate(-cx, -cy);
   }
 
-  // Rosy cheeks.
+  // Rosy cheeks, drawn as flat patches with no gradient.
   for (const dir of [-1, 1]) {
     const bx = cx + dir * r * 0.45;
-    const by = faceY + r * 0.15;
-    const blush = ctx.createRadialGradient(bx, by, 0, bx, by, r * 0.17);
-    blush.addColorStop(0, 'rgba(255, 105, 145, 0.42)');
-    blush.addColorStop(1, 'rgba(255, 105, 145, 0)');
-    ctx.fillStyle = blush;
+    const by = faceY + r * 0.16;
+    ctx.fillStyle = 'rgba(255, 92, 134, 0.38)';
     ctx.beginPath();
-    ctx.ellipse(bx, by, r * 0.17, r * 0.105, 0, 0, TAU);
+    ctx.ellipse(bx, by, r * 0.19, r * 0.115, 0, 0, TAU);
     ctx.fill();
   }
 
   const ink = '#2b1526';
   const eyeDx = r * 0.27;
-  const eyeY = faceY - r * 0.02;
+  const eyeY = faceY - r * 0.03;
 
   const sparkleEye = (ex: number, ey: number, scale = 1): void => {
     ctx.fillStyle = ink;
     ctx.beginPath();
-    ctx.ellipse(ex, ey, r * 0.105 * scale, r * 0.145 * scale, 0, 0, TAU);
+    ctx.ellipse(ex, ey, r * 0.115 * scale, r * 0.16 * scale, 0, 0, TAU);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.95)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.96)';
     ctx.beginPath();
-    ctx.arc(ex - r * 0.035 * scale, ey - r * 0.055 * scale, r * 0.046 * scale, 0, TAU);
+    ctx.arc(ex - r * 0.04 * scale, ey - r * 0.06 * scale, r * 0.052 * scale, 0, TAU);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
     ctx.beginPath();
-    ctx.arc(ex + r * 0.035 * scale, ey + r * 0.05 * scale, r * 0.022 * scale, 0, TAU);
+    ctx.arc(ex + r * 0.038 * scale, ey + r * 0.055 * scale, r * 0.026 * scale, 0, TAU);
     ctx.fill();
   };
 
   const happyEye = (ex: number, ey: number, scale = 1): void => {
     ctx.strokeStyle = ink;
-    ctx.lineWidth = Math.max(1.1, r * 0.062 * scale);
+    ctx.lineWidth = Math.max(1.2, r * 0.072 * scale);
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(ex - r * 0.11 * scale, ey + r * 0.03 * scale);
-    ctx.quadraticCurveTo(ex, ey - r * 0.14 * scale, ex + r * 0.11 * scale, ey + r * 0.03 * scale);
+    ctx.moveTo(ex - r * 0.12 * scale, ey + r * 0.03 * scale);
+    ctx.quadraticCurveTo(ex, ey - r * 0.16 * scale, ex + r * 0.12 * scale, ey + r * 0.03 * scale);
     ctx.stroke();
   };
 
   const dotEye = (ex: number, ey: number, scale = 1): void => {
     ctx.fillStyle = ink;
     ctx.beginPath();
-    ctx.ellipse(ex, ey, r * 0.078 * scale, r * 0.105 * scale, 0, 0, TAU);
+    ctx.ellipse(ex, ey, r * 0.085 * scale, r * 0.115 * scale, 0, 0, TAU);
     ctx.fill();
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.94)';
     ctx.beginPath();
-    ctx.arc(ex - r * 0.025 * scale, ey - r * 0.035 * scale, r * 0.032 * scale, 0, TAU);
+    ctx.arc(ex - r * 0.028 * scale, ey - r * 0.038 * scale, r * 0.036 * scale, 0, TAU);
     ctx.fill();
   };
 
@@ -398,8 +395,9 @@ function drawFace(
 }
 
 /**
- * Draw a glossy, 2D-but-dimensional-looking fruit. Used for both the jar and the
- * small React icons (next fruit, fruit ladder), so the look is identical everywhere.
+ * Draw a flat, solid-colour fruit with crisp edges and no glossy highlights.
+ * Used for both the jar and the small React icons (next fruit, fruit ladder), so the
+ * look is identical everywhere.
  */
 export function drawFruit(
   ctx: CanvasRenderingContext2D,
@@ -418,50 +416,29 @@ export function drawFruit(
   ctx.globalAlpha *= alpha;
 
   if (shadow) {
-    // Soft ambient depth shadow, offset toward the bottom-right.
-    const sg = ctx.createRadialGradient(
-      cx + r * 0.12,
-      cy + r * 0.22,
-      r * 0.1,
-      cx + r * 0.14,
-      cy + r * 0.26,
-      r * 1.32,
-    );
-    sg.addColorStop(0, 'rgba(0, 0, 0, 0.38)');
-    sg.addColorStop(0.58, 'rgba(0, 0, 0, 0.18)');
-    sg.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.fillStyle = sg;
+    // Flat, hard-edged offset shadow instead of a soft blur.
+    ctx.fillStyle = 'rgba(76, 46, 70, 0.22)';
     ctx.beginPath();
-    ctx.arc(cx + r * 0.14, cy + r * 0.26, r * 1.32, 0, TAU);
+    ctx.arc(cx + r * 0.12, cy + r * 0.18, r, 0, TAU);
     ctx.fill();
   }
 
   // Stems, leaves and tendrils peek out from behind the body and roll with it.
   drawTopper(ctx, tier, look, cx, cy, r, angle);
 
-  // Body silhouette: radial light from the top-left, deeper colour toward the bottom-right.
-  const body = ctx.createRadialGradient(
-    cx - r * 0.36,
-    cy - r * 0.4,
-    r * 0.06,
-    cx + r * 0.08,
-    cy + r * 0.1,
-    r * 1.06,
-  );
-  body.addColorStop(0, look.light);
-  body.addColorStop(0.38, look.base);
-  body.addColorStop(0.82, look.base);
-  body.addColorStop(1, look.dark);
+  // Flat body: solid base colour with a solid darker crescent toward the lower-right.
   traceBodyPath(ctx, cx, cy, r);
-  ctx.fillStyle = body;
+  ctx.fillStyle = look.dark;
   ctx.fill();
-
-  // Surface details clipped to the fruit body.
   ctx.save();
   traceBodyPath(ctx, cx, cy, r);
   ctx.clip();
+  ctx.fillStyle = look.base;
+  ctx.beginPath();
+  ctx.arc(cx - r * 0.035, cy - r * 0.06, r * 0.92, 0, TAU);
+  ctx.fill();
 
-  // Rotate surface patterns around the fruit centre so rolling is visible.
+  // Surface details clipped to the fruit body, in solid flat colours (no glints).
   ctx.save();
   if (angle !== 0) {
     ctx.translate(cx, cy);
@@ -470,24 +447,27 @@ export function drawFruit(
   }
 
   if (tier === 2) {
-    // Individual grape berries inside the cluster: soft seams and tiny glints.
-    for (const [bx, by, br] of GRAPE_BERRIES) {
-      const gx = cx + bx * r;
-      const gy = cy + by * r;
-      const gr = br * r;
-      ctx.strokeStyle = 'rgba(45, 16, 92, 0.24)';
-      ctx.lineWidth = Math.max(0.8, r * 0.035);
+    // Grape: keep the body clean; a tiny flat scatter of seeds gives it texture
+    // without the cluttered inner berry outlines.
+    ctx.save();
+    ctx.globalAlpha *= 0.42;
+    ctx.fillStyle = look.dark;
+    for (const [sx, sy] of [
+      [-0.46, -0.3],
+      [0.44, -0.36],
+      [-0.52, 0.24],
+      [0.52, 0.2],
+      [-0.18, 0.62],
+      [0.22, 0.58],
+    ] as Array<[number, number]>) {
       ctx.beginPath();
-      ctx.arc(gx, gy, gr, 0, TAU);
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.2)';
-      ctx.beginPath();
-      ctx.ellipse(gx - gr * 0.28, gy - gr * 0.34, gr * 0.32, gr * 0.17, -0.55, 0, TAU);
+      ctx.arc(cx + sx * r, cy + sy * r, r * 0.075, 0, TAU);
       ctx.fill();
     }
+    ctx.restore();
   } else if (look.pattern === 'stripes') {
     ctx.save();
-    ctx.globalAlpha *= 0.36;
+    ctx.globalAlpha *= 0.48;
     ctx.strokeStyle = look.accent;
     ctx.lineWidth = r * 0.125;
     ctx.lineCap = 'round';
@@ -500,7 +480,7 @@ export function drawFruit(
     ctx.restore();
   } else if (look.pattern === 'seeds') {
     ctx.save();
-    ctx.globalAlpha *= 0.88;
+    ctx.globalAlpha *= 0.9;
     ctx.fillStyle = look.accent;
     for (let row = 0; row < 5; row += 1) {
       for (let col = 0; col < 5; col += 1) {
@@ -518,7 +498,7 @@ export function drawFruit(
     ctx.restore();
   } else if (look.pattern === 'citrus') {
     ctx.save();
-    ctx.globalAlpha *= 0.32;
+    ctx.globalAlpha *= 0.34;
     ctx.fillStyle = look.dark;
     for (let i = 0; i < 20; i += 1) {
       const dotAngle = i * 2.399 + 0.4;
@@ -536,7 +516,7 @@ export function drawFruit(
     ctx.restore();
   } else if (look.pattern === 'crease') {
     ctx.save();
-    ctx.globalAlpha *= 0.38;
+    ctx.globalAlpha *= 0.45;
     ctx.strokeStyle = look.accent;
     ctx.lineWidth = r * 0.08;
     ctx.lineCap = 'round';
@@ -546,10 +526,10 @@ export function drawFruit(
     ctx.stroke();
     ctx.restore();
   } else if (look.pattern === 'leaf') {
-    // Subtle dimples for apple / pear texture.
+    // Subtle flat dimples for apple / pear texture.
     ctx.save();
-    ctx.globalAlpha *= 0.24;
-    ctx.fillStyle = look.light;
+    ctx.globalAlpha *= 0.22;
+    ctx.fillStyle = look.dark;
     for (let i = 0; i < 12; i += 1) {
       const dimpleAngle = i * 2.399;
       const dist = Math.sqrt((i + 1) / 13) * r * 0.72;
@@ -566,56 +546,19 @@ export function drawFruit(
     ctx.restore();
   }
   ctx.restore();
-
-  // Lower-right sphere shade for extra depth.
-  const shade = ctx.createRadialGradient(
-    cx - r * 0.3,
-    cy - r * 0.34,
-    r * 0.36,
-    cx + r * 0.05,
-    cy + r * 0.08,
-    r * 1.05,
-  );
-  shade.addColorStop(0, 'rgba(0, 0, 0, 0)');
-  shade.addColorStop(0.7, 'rgba(0, 0, 0, 0)');
-  shade.addColorStop(1, 'rgba(0, 0, 0, 0.34)');
-  ctx.fillStyle = shade;
-  ctx.fillRect(cx - r * 1.3, cy - r * 1.3, r * 2.6, r * 2.6);
-
-  // Glossy specular highlights (kept anchored in screen space, clipped to the body).
-  ctx.save();
-  ctx.translate(cx - r * 0.34, cy - r * 0.42);
-  ctx.rotate(-0.62);
-  const shine = ctx.createRadialGradient(0, 0, 0, 0, 0, r * 0.34);
-  shine.addColorStop(0, 'rgba(255, 255, 255, 0.78)');
-  shine.addColorStop(0.55, 'rgba(255, 255, 255, 0.28)');
-  shine.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = shine;
-  ctx.beginPath();
-  ctx.ellipse(0, 0, r * 0.34, r * 0.2, 0, 0, TAU);
-  ctx.fill();
   ctx.restore();
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
-  ctx.beginPath();
-  ctx.arc(cx - r * 0.08, cy - r * 0.62, r * 0.065, 0, TAU);
-  ctx.fill();
 
-  // Thin rim light along the lower-right edge.
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
-  ctx.lineWidth = Math.max(1, r * 0.055);
-  ctx.beginPath();
-  ctx.arc(cx, cy, r * 0.955, Math.PI * 0.08, Math.PI * 0.46);
+  // Crisp flat outline around the body.
+  ctx.strokeStyle = look.dark;
+  ctx.lineWidth = Math.max(1.2, r * 0.05);
+  traceBodyPath(ctx, cx, cy, r);
   ctx.stroke();
-  ctx.restore();
 
   // Leafy crowns and blossoms sit on top of the body edge.
   drawFrontFlair(ctx, tier, look, cx, cy, r, angle);
 
   // Cute face — it rotates with the fruit so you can read the roll and weight.
   drawFace(ctx, tier, cx, cy, r, angle);
-
-  // A little star twinkle adds sparkle without rotating the lighting.
-  drawTwinkle(ctx, cx + r * 0.55, cy - r * 0.55, r * 0.14, 'rgba(255, 255, 240, 0.82)', 0.2);
 
   ctx.restore();
 }
@@ -720,14 +663,14 @@ export class MergeRenderer {
     const look = FRUITS[Math.min(TIER_COUNT - 1, Math.max(0, event.tier))];
     const pop = event.kind === 1;
     const colors = pop
-      ? [look.light, look.base, '#ffe36e', '#ff7a59']
-      : [look.light, look.base, look.accent, '#ffffff'];
+      ? [look.base, look.dark, '#ffb02e', '#ff6b8a']
+      : [look.base, look.dark, look.accent, '#fffdf5'];
 
     this.rings.push({
       x: event.x,
       y: event.y,
       radius: 12,
-      color: look.light,
+      color: look.base,
       age: 0,
       life: pop ? 0.62 : 0.44,
       width: pop ? 8 : 5,
@@ -737,7 +680,7 @@ export class MergeRenderer {
         x: event.x,
         y: event.y,
         radius: 20,
-        color: '#ffe36e',
+        color: '#ffb02e',
         age: -0.08,
         life: 0.72,
         width: 4,
@@ -765,7 +708,7 @@ export class MergeRenderer {
       x: Math.min(JAR_WIDTH - 44, Math.max(44, event.x)),
       y: Math.max(40, event.y - 12),
       text: `+${points}`,
-      color: pop ? '#ffe36e' : '#f6efe4',
+      color: pop ? '#ff7a3d' : '#2b1526',
       age: 0,
       life: 0.95,
       size: pop ? 30 : 21 + Math.min(6, event.tier),
@@ -773,63 +716,79 @@ export class MergeRenderer {
   }
 
   private drawBackground(ctx: CanvasRenderingContext2D, model: MergeDrawModel): void {
+    // Clean, sunny sky-to-candy backdrop.
     const bg = ctx.createLinearGradient(0, 0, 0, JAR_HEIGHT);
-    bg.addColorStop(0, '#241d35');
-    bg.addColorStop(0.45, '#181424');
-    bg.addColorStop(1, '#100d18');
+    bg.addColorStop(0, '#d9f0ff');
+    bg.addColorStop(0.46, '#fff5d9');
+    bg.addColorStop(1, '#ffe7ee');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, JAR_WIDTH, JAR_HEIGHT);
 
-    // Soft top spotlight so the drop zone is readable.
-    const glow = ctx.createRadialGradient(JAR_WIDTH / 2, -20, 10, JAR_WIDTH / 2, 30, 300);
-    glow.addColorStop(0, 'rgba(255, 190, 120, 0.18)');
-    glow.addColorStop(0.55, 'rgba(255, 140, 120, 0.06)');
-    glow.addColorStop(1, 'rgba(255, 140, 120, 0)');
-    ctx.fillStyle = glow;
-    ctx.fillRect(0, 0, JAR_WIDTH, 330);
+    // A little sun in the top-left corner.
+    ctx.save();
+    ctx.fillStyle = '#ffd45e';
+    ctx.beginPath();
+    ctx.arc(48, 46, 22, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = '#ffc23e';
+    ctx.lineWidth = 4.5;
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 8; i += 1) {
+      const a = (i / 8) * TAU;
+      ctx.beginPath();
+      ctx.moveTo(48 + Math.cos(a) * 30, 46 + Math.sin(a) * 30);
+      ctx.lineTo(48 + Math.cos(a) * 38, 46 + Math.sin(a) * 38);
+      ctx.stroke();
+    }
+    ctx.restore();
 
-    // Faint inner vignette on the sides.
-    const side = ctx.createLinearGradient(0, 0, JAR_WIDTH, 0);
-    side.addColorStop(0, 'rgba(0, 0, 0, 0.24)');
-    side.addColorStop(0.12, 'rgba(0, 0, 0, 0)');
-    side.addColorStop(0.88, 'rgba(0, 0, 0, 0)');
-    side.addColorStop(1, 'rgba(0, 0, 0, 0.24)');
-    ctx.fillStyle = side;
-    ctx.fillRect(0, 0, JAR_WIDTH, JAR_HEIGHT);
+    // Two laid-back clouds keep the drop zone airy without cluttering it.
+    drawCloud(ctx, 304, 46, 50, 0.72);
+    drawCloud(ctx, 48, 146, 42, 0.5);
 
     // Danger wash above the overflow line.
     if (model.danger > 0.01) {
-      const wash = ctx.createLinearGradient(0, 0, 0, OVERFLOW_Y + 46);
-      wash.addColorStop(0, `rgba(255, 96, 78, ${0.24 * model.danger})`);
-      wash.addColorStop(0.65, `rgba(255, 96, 78, ${0.09 * model.danger})`);
-      wash.addColorStop(1, 'rgba(255, 96, 78, 0)');
+      const wash = ctx.createLinearGradient(0, 0, 0, OVERFLOW_Y + 52);
+      wash.addColorStop(0, `rgba(255, 82, 108, ${0.18 * model.danger})`);
+      wash.addColorStop(0.65, `rgba(255, 82, 108, ${0.06 * model.danger})`);
+      wash.addColorStop(1, 'rgba(255, 82, 108, 0)');
       ctx.fillStyle = wash;
-      ctx.fillRect(0, 0, JAR_WIDTH, OVERFLOW_Y + 46);
+      ctx.fillRect(0, 0, JAR_WIDTH, OVERFLOW_Y + 52);
     }
 
-    // Overflow line.
+    // Friendly dashed overflow line with a little pill tag.
     const pulse = 0.5 + 0.5 * Math.sin(this.time * 7);
     const dangerVisible = model.danger > 0.02;
     ctx.save();
-    ctx.setLineDash([9, 9]);
+    ctx.setLineDash([8, 9]);
     ctx.lineDashOffset = dangerVisible ? -this.time * 36 : 0;
-    ctx.lineWidth = dangerVisible ? 2.4 : 1.6;
+    ctx.lineWidth = dangerVisible ? 2.4 : 1.8;
     ctx.strokeStyle = dangerVisible
-      ? `rgba(255, 112, 92, ${0.55 + 0.4 * pulse * model.danger})`
-      : 'rgba(246, 239, 228, 0.2)';
+      ? `rgba(255, 74, 96, ${0.55 + 0.38 * pulse * model.danger})`
+      : 'rgba(43, 21, 38, 0.24)';
     ctx.beginPath();
-    ctx.moveTo(16, OVERFLOW_Y);
-    ctx.lineTo(JAR_WIDTH - 16, OVERFLOW_Y);
+    ctx.moveTo(18, OVERFLOW_Y);
+    ctx.lineTo(JAR_WIDTH - 18, OVERFLOW_Y);
     ctx.stroke();
     ctx.restore();
 
-    // Small "LIMIT" tag on the line.
+    const tag = dangerVisible ? 'DANGER' : 'LIMIT';
     ctx.save();
-    ctx.font = `700 9px ${FONT_DISPLAY}`;
+    const pillW = dangerVisible ? 50 : 42;
+    const pillH = 15;
+    const pillX = JAR_WIDTH - 18 - pillW;
+    const pillY = OVERFLOW_Y - pillH - 4;
+    traceRoundedRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
+    ctx.fillStyle = dangerVisible ? '#ff5c74' : 'rgba(255, 253, 246, 0.82)';
+    ctx.fill();
+    ctx.strokeStyle = dangerVisible ? 'rgba(255, 255, 255, 0.65)' : 'rgba(43, 21, 38, 0.12)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.font = `750 8.5px ${FONT_DISPLAY}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillStyle = dangerVisible ? '#ff9d8f' : 'rgba(246, 239, 228, 0.44)';
-    ctx.fillText(dangerVisible ? 'DANGER' : 'LIMIT', JAR_WIDTH - 48, OVERFLOW_Y - 11);
+    ctx.fillStyle = dangerVisible ? '#fffdf5' : 'rgba(43, 21, 38, 0.62)';
+    ctx.fillText(tag, pillX + pillW / 2, pillY + pillH / 2 + 0.5);
     ctx.restore();
   }
 
@@ -842,9 +801,10 @@ export class MergeRenderer {
     const aimX = Math.min(JAR_WIDTH - radius, Math.max(radius, model.aimX));
 
     ctx.save();
-    ctx.strokeStyle = 'rgba(246, 239, 228, 0.22)';
+    ctx.strokeStyle = 'rgba(43, 21, 38, 0.20)';
     ctx.lineWidth = 2;
-    ctx.setLineDash([5, 9]);
+    ctx.setLineDash([4, 8]);
+    ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(aimX, OVERFLOW_Y + 6);
     ctx.lineTo(aimX, JAR_HEIGHT - 14);
@@ -852,7 +812,7 @@ export class MergeRenderer {
     ctx.setLineDash([]);
 
     // Downward chevron just below the line.
-    ctx.fillStyle = 'rgba(246, 239, 228, 0.45)';
+    ctx.fillStyle = 'rgba(43, 21, 38, 0.38)';
     ctx.beginPath();
     ctx.moveTo(aimX - 8, OVERFLOW_Y + 16);
     ctx.lineTo(aimX + 8, OVERFLOW_Y + 16);
@@ -933,7 +893,7 @@ export class MergeRenderer {
       ctx.textBaseline = 'middle';
       ctx.lineJoin = 'round';
       ctx.lineWidth = 5;
-      ctx.strokeStyle = 'rgba(14, 13, 19, 0.78)';
+      ctx.strokeStyle = '#fffdf5';
       ctx.strokeText(float.text, 0, 0);
       ctx.fillStyle = float.color;
       ctx.fillText(float.text, 0, 0);
@@ -951,10 +911,9 @@ export class MergeRenderer {
     ctx.clearRect(0, 0, width, height);
     ctx.setTransform(width / JAR_WIDTH, 0, 0, height / JAR_HEIGHT, 0, 0);
 
-    // Glass jar body
+    // Rounded jar interior
     ctx.save();
-    ctx.beginPath();
-    ctx.rect(0, 0, JAR_WIDTH, JAR_HEIGHT);
+    traceRoundedRect(ctx, 0, 0, JAR_WIDTH, JAR_HEIGHT, JAR_RADIUS);
     ctx.clip();
 
     this.drawBackground(ctx, model);
@@ -973,46 +932,23 @@ export class MergeRenderer {
     if (model.danger > 0.02) {
       const pulse = 0.5 + 0.5 * Math.sin(this.time * 7);
       ctx.save();
-      ctx.setLineDash([9, 9]);
+      ctx.setLineDash([8, 9]);
       ctx.lineDashOffset = -this.time * 36;
       ctx.lineWidth = 2.2;
-      ctx.strokeStyle = `rgba(255, 120, 98, ${0.35 + 0.45 * pulse * model.danger})`;
+      ctx.strokeStyle = `rgba(255, 74, 96, ${0.4 + 0.42 * pulse * model.danger})`;
       ctx.beginPath();
-      ctx.moveTo(16, OVERFLOW_Y);
-      ctx.lineTo(JAR_WIDTH - 16, OVERFLOW_Y);
+      ctx.moveTo(18, OVERFLOW_Y);
+      ctx.lineTo(JAR_WIDTH - 18, OVERFLOW_Y);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Subtle glass gloss strip on the left edge.
-    const gloss = ctx.createLinearGradient(0, 0, 44, 0);
-    gloss.addColorStop(0, 'rgba(255, 255, 255, 0.08)');
-    gloss.addColorStop(1, 'rgba(255, 255, 255, 0)');
-    ctx.fillStyle = gloss;
-    ctx.fillRect(0, 42, 34, JAR_HEIGHT - 96);
-
-    ctx.restore();
-
-    // Glass rim / edge
-    ctx.save();
-    ctx.beginPath();
-    ctx.rect(2.5, 2.5, JAR_WIDTH - 5, JAR_HEIGHT - 5);
-    const rim = ctx.createLinearGradient(0, 0, JAR_WIDTH, JAR_HEIGHT);
-    rim.addColorStop(0, 'rgba(255, 255, 255, 0.42)');
-    rim.addColorStop(0.35, 'rgba(255, 255, 255, 0.12)');
-    rim.addColorStop(0.75, 'rgba(255, 255, 255, 0.08)');
-    rim.addColorStop(1, 'rgba(255, 255, 255, 0.26)');
-    ctx.strokeStyle = rim;
-    ctx.lineWidth = 5;
-    ctx.stroke();
-    ctx.restore();
-
     if (model.gameOver) {
-      ctx.save();
-      ctx.fillStyle = 'rgba(14, 13, 19, 0.45)';
+      ctx.fillStyle = 'rgba(43, 21, 38, 0.36)';
       ctx.fillRect(0, 0, JAR_WIDTH, JAR_HEIGHT);
-      ctx.restore();
     }
+
+    ctx.restore();
   }
 
   dispose(): void {

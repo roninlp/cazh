@@ -2,7 +2,7 @@
 
 **Small games. One more go.**
 
-cazh is a growing shelf of pick-up-and-play browser games. Two games are live: **Blocks** — a tactile 9×9 puzzler with 38 shapes, combo and streak scoring, and glossy 3D tiles that shatter when you clear a line — and **Fruit Merge** — a 2D physics merger where identical fruit combine into bigger fruit inside a glossy, dimensional jar.
+cazh is a growing shelf of pick-up-and-play browser games. Two games are live: **Blocks** — a tactile 9×9 puzzler with 38 shapes, combo and streak scoring, and glossy 3D tiles that shatter when you clear a line — and **Fruit Merge** — a 2D physics merger where flat-design fruit combine into bigger fruit inside a bright, sunny jar.
 
 ![cazh landing page](docs/screenshots/home.png)
 
@@ -32,12 +32,13 @@ Built with **Blood → WebAssembly** for game rules and physics, **Three.js** fo
   - Sound is synthesised with WebAudio (no audio files); mute preference and best score are saved locally.
   - Works with mouse drag-and-drop, click/tap piece → click/tap square, touch, and a full keyboard path: Tab to a piece or press 1–3, arrows move the preview, Enter/Space places, Esc puts it back.
 - **Fruit Merge** — the second complete game:
-  - A 2D vertical jar (400×560) rendered in Canvas 2D with glossy, shaded, face-having fruit and soft depth shadows — 2D gameplay with a 3D feel.
+  - A borderless rounded 2D vertical jar (400×560) rendered in Canvas 2D with flat, solid-colour, face-having fruit, crisp outlines and hard flat shadows — 2D gameplay with a 3D-feeling jar.
   - Drop one of the three smallest fruits (Cherry, Strawberry, Grape) from the top; identical fruits merge into the next bigger fruit when they touch. Chain reactions pause briefly between stages so each intermediate fruit is visible. The ladder runs Cherry → Strawberry → Grape → Orange → Apple → Pear → Peach → Watermelon.
   - Fruit rolls with real rotational dynamics: mass and moment of inertia scale with size, contact friction turns sliding into spinning, heavier fruit shoves lighter fruit aside, and faces/patterns rotate as fruit rolls.
   - Bigger merges pay more (10, 20, 40, 80, 160, 320, 640) and two Watermelons pop for +1,000. Resting fruit above the limit line for 2.5 seconds ends the round.
   - Aim with mouse/touch or ←/→, drop with click/tap/Space/Enter; short drop cooldown buffers one queued tap; procedural sound, saved best score, help and restart dialogs.
-- **Two Blood WASM engines** — `engine/blocks/` (rules, scoring, rack, clearing) and `engine/fruit-merge/` (fixed-step 2D circle physics, merging, overflow, scoring). The frontends never reimplement rules; each engine is fully tested natively and compiled to `public/engines/*.wasm`.
+  - **Physics lab dev tool** (`#/play/fruit-merge?dev=1`) — live sliders for gravity, solver iterations, position correction, restitution, friction, static grip, damping, speed limits and merge impulses, plus auto-drop, reset jar, reset defaults and copy-values.
+- **Two Blood WASM engines** — `engine/blocks/` (rules, scoring, rack, clearing) and `engine/fruit-merge/` (fixed-step 2D circle physics, merging, overflow, scoring, live-tunable physics parameters). The frontends never reimplement rules; each engine is fully tested natively and compiled to `public/engines/*.wasm`.
 - **Baku asset pipeline** (`assets/baku/`) — `.blend` source, Psychoscript rebuild scripts, preview renders, and verification reports for every Blocks GLB in `public/models/`.
 
 ---
@@ -80,7 +81,7 @@ The app uses hash routing (`#/`, `#/play/blocks`, `#/play/fruit-merge`) and Vite
 | `bun run new:game <slug> --title "Title"` | Scaffold a new game module + Blood engine + shelf entry |
 | `bun run verify` | Engine tests + unit tests + typecheck + browser tests + production build |
 
-To replay a specific game, add `?seed=<number>` to the game hash, e.g. `http://127.0.0.1:4173/#/play/blocks?seed=1` or `#/play/fruit-merge?seed=2`. Both engines are deterministic for a seed; tests use seed URLs plus independent Node-side WASM oracles.
+To replay a specific game, add `?seed=<number>` to the game hash, e.g. `http://127.0.0.1:4173/#/play/blocks?seed=1` or `#/play/fruit-merge?seed=2`. Both engines are deterministic for a seed; tests use seed URLs plus independent Node-side WASM oracles. Add `?dev=1` to Fruit Merge (`#/play/fruit-merge?dev=1`) to open the live physics dev panel.
 
 ---
 
@@ -110,13 +111,13 @@ The exact ABI, state fields, scoring rules, shape set weights, and test requirem
 
 ## Fruit Merge rules & scoring
 
-The jar is 400×560 units with walls at both sides, a floor, and an overflow line 92 units below the top.
+The jar is 400×560 units with walls at both sides, a floor, rounded bottom corners (radius 36), and an overflow line 92 units below the top. Fruit collision follows the rounded jar, so fruit dropped along an edge rolls out of the curved corners onto the floor.
 
 - Only Cherry, Strawberry and Grape are dropped from the top (weighted 50 / 32 / 18); bigger fruit only exists through merging.
 - When two fruits of the same tier touch, they merge into the next tier up at their midpoint, with a small upward pop. Bigger fruits are heavier and wider.
 - Merging into tier 1..7 awards `10, 20, 40, 80, 160, 320, 640` points respectively. Two Watermelons (tier 7) touching pop away for `+1,000` instead of merging further.
 - A fruit older than 0.75 s whose top is above the overflow line starts the danger timer; if any fruit remains there for 2.5 s, the round ends. Clearing the line resets the timer.
-- Physics runs at a fixed 120 Hz step in WASM: gravity 1500, mass ∝ r², disk rotational inertia, grippy Coulomb contact friction with rolling across floor/walls/fruit, a modest touch of restitution, rolling resistance and grounded sleep. The same seed + drops replay identically.
+- Physics runs at a fixed 120 Hz step in WASM with the tuned feel: gravity 990, 12 solver iterations, mass ∝ r², disk rotational inertia, Coulomb contact friction (pair 1.02, wall 0.61, floor 0.30) plus a wide static-friction grip (slip speeds under 260 u/s) that stops piles creeping, bouncier pair restitution 0.37, strong spin/roll damping, a 700 u/s speed cap and a lively merge pop (bounce 190, max 720). All 21 solver/physics values can be tuned live through the dev panel and engine ABI. The same seed + drops replay identically.
 - ABI: state size, reset, step, drop, canDrop, fruit getters, totals, danger, tier radii/count and a batch-swapped event queue for merge popups/audio. See `engine/fruit-merge/fruit_merge.blood` and `docs/architecture.md`.
 
 ---
@@ -152,14 +153,14 @@ The jar is 400×560 units with walls at both sides, a floor, and an overflow lin
 Fruit Merge follows the same pattern in 2D:
 ┌──────────────────── src/games/fruit-merge/ (Canvas 2D) ────────────────────────┐
 │  FruitMerge.tsx  HUD, input, queue buffer, best score, dialogs                 │
-│  renderer.ts     glossy radial-gradient fruit, jar rim, aim preview, particles │
+│  renderer.ts     flat solid-colour fruit, jar rim, aim preview, particles       │
 │  engine.ts       typed bridge to engine/fruit-merge/fruit_merge.blood           │
 └───────────────────────────────┬────────────────────────────────────────────────┘
                                 │ wasm linear memory + scalar C ABI (f32/i32)
                     public/engines/fruit-merge.wasm (fixed-step 120 Hz physics)
 ```
 
-- **One state pointer, no global mutable state.** Each host allocates its engine state once in WASM memory (`blood_alloc(state_size, 8)`) and passes the pointer to every export. Blocks state is 276 bytes, Fruit Merge state 8,148 bytes. Engines are deterministic for a seed; `engine.ts` files only marshal numbers, and test oracles (`tests/helpers/blocks-oracle.ts`, `fruit-oracle.ts`) load the same WASM directly in Node to verify browser behavior.
+- **One state pointer, no global mutable state.** Each host allocates its engine state once in WASM memory (`blood_alloc(state_size, 8)`) and passes the pointer to every export. Blocks state is 276 bytes, Fruit Merge state 8,236 bytes. Engines are deterministic for a seed; `engine.ts` files only marshal numbers, and test oracles (`tests/helpers/blocks-oracle.ts`, `fruit-oracle.ts`) load the same WASM directly in Node to verify browser behavior.
 - **Rendering is separate from rules.** `BoardRenderer` owns the Three.js scene and exposes `setBoard`, `setGhost`, `spawnClear`, `pickAnchor`, and `clearEffects`. React drives it from engine snapshots. Tiles and shards are `InstancedMesh`es; clear effects use analytic ballistic motion (no physics engine) plus temporary plane beams and a decaying camera shake.
 - **The shelf is a convention, not a list.** `registry.ts` uses `import.meta.glob('../games/*/index.ts', { eager: true })` for lightweight manifests and shelf art, sorts by `order`, and treats the first live game as the featured hero. Extra live games (Fruit Merge is `order: 2`) render automatically under “More on the shelf”. Heavy game screens use `loadComponent` dynamic imports, so Blocks/Three.js and Fruit Merge load on demand as separate chunks.
 - **Local-first platform.** No backend, accounts, or tracking. Best scores live in `localStorage` under each game's `bestKey`; sound preference is shared at `cazh:sound`.
@@ -209,16 +210,16 @@ cazh/
 ## Testing
 
 ```sh
-bun run engine:test    # 51 Blood tests: Blocks 21 + Fruit Merge 30 (rules, scoring, physics, fuzz)
+bun run engine:test    # 53 Blood tests: Blocks 21 + Fruit Merge 32 (rules, scoring, physics, fuzz)
 bun run test           # 40 Vitest tests: helpers, WASM ABIs, asset contracts, covers, scaffolder
-bun run test:e2e       # 21 Playwright tests in headless Chromium
+bun run test:e2e       # 22 Playwright tests in headless Chromium
 bun run typecheck
 bun run build
 ```
 
-The browser suite covers: landing → game navigation, best-score persistence, deterministic Blocks line clears, rack cycling, combo and streak payout UI, drag-and-drop, rejected invalid drops, Escape-to-cancel, keyboard-only play, restart confirmation, help dialog focus trapping/restoration, a complete 14-move game to game over with new-best modal (including landscape-phone scrolling), the engine-load error state, mute persistence, not-found routing, 4/5-long bar rendering and edge-clamped 5-bar placement, mobile no-overflow layouts, touch placement for both games, Fruit Merge shelf launch, dropping two cherries into a Strawberry (+10), Fruit Merge keyboard aiming/dropping, restart confirmation and saved best score.
+The browser suite covers: landing → game navigation, best-score persistence, deterministic Blocks line clears, rack cycling, combo and streak payout UI, drag-and-drop, rejected invalid drops, Escape-to-cancel, keyboard-only play, restart confirmation, help dialog focus trapping/restoration, a complete 14-move game to game over with new-best modal (including landscape-phone scrolling), the engine-load error state, mute persistence, not-found routing, 4/5-long bar rendering and edge-clamped 5-bar placement, mobile no-overflow layouts, touch placement for both games, Fruit Merge shelf launch, dropping two cherries into a Strawberry (+10), Fruit Merge keyboard aiming/dropping, the `?dev=1` physics panel, restart confirmation and saved best score.
 
-Vitest additionally parses the shipped `board_base.glb` to assert that the 3×3 grouping uses alternating pad materials (45 light / 36 dark pads in checkerboard boxes) and that the brass material is only on the outer rim inlay. Raw-WASM tests cover the Blocks 4/5-bar pool, a Blocks combo, Fruit Merge's cooldown/merge event/wall clamping and a full overflow to game over.
+Vitest additionally parses the shipped `board_base.glb` to assert that the 3×3 grouping uses alternating pad materials (45 light / 36 dark pads in checkerboard boxes) and that the brass material is only on the outer rim inlay. Raw-WASM tests cover the Blocks 4/5-bar pool, a Blocks combo, Fruit Merge's cooldown/merge event/rounded-corner containment, a full overflow to game over, and the physics dev-panel metadata matching engine defaults.
 
 Playwright uses a cached Chromium if present (`PLAYWRIGHT_CHROMIUM_EXECUTABLE` overrides it); on a new machine run `bunx playwright install chromium` once.
 

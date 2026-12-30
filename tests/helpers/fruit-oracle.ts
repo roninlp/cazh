@@ -67,6 +67,22 @@ export class FruitOracle {
     return fn(...args);
   }
 
+  paramCount(): number {
+    return this.call('cazh_fruit_param_count');
+  }
+
+  getParam(id: number): number {
+    return this.num('cazh_fruit_param_get', this.ptr, id);
+  }
+
+  setParam(id: number, value: number): boolean {
+    return this.call('cazh_fruit_param_set', this.ptr, id, value) === 1;
+  }
+
+  resetParams(): void {
+    this.call('cazh_fruit_params_reset', this.ptr);
+  }
+
   /** Mirrors FruitMergeEngine.reset(seed): seedLo + mixed seedHi. */
   reset(seed: number): void {
     const seedLo = seed >>> 0;
