@@ -60,18 +60,18 @@ const RADII: [f32; 8] = [15.0, 20.0, 26.0, 33.0, 41.0, 50.0, 60.0, 72.0]
 const MERGE_SCORES: [u32; 8] = [0, 10, 20, 40, 80, 160, 320, 640]
 const POP_SCORE: u32 = 1000
 
-// Solver tuning. Floaty, bouncy, grippy feel tuned in the physics dev panel: strong pair
-// friction plus wide static grip so fruit clings and settles instead of sliding.
+// Solver tuning. Lively bouncy pair collisions with lighter sliding friction plus a wide
+// static grip so fruit slides, then settles without piling up creep.
 const SOLVER_ITERS: u32 = 12
 const POS_CORRECTION: f32 = 0.75
-const PAIR_RESTITUTION: f32 = 0.37
+const PAIR_RESTITUTION: f32 = 0.55
 const WALL_RESTITUTION: f32 = 0.34
 const FLOOR_RESTITUTION: f32 = 0.20
 const REST_VELOCITY: f32 = 40.0
-const PAIR_FRICTION: f32 = 1.02
-const WALL_FRICTION: f32 = 0.61
-const FLOOR_FRICTION: f32 = 0.30
-const PAIR_STATIC_GRIP: f32 = 0.90
+const PAIR_FRICTION: f32 = 0.19
+const WALL_FRICTION: f32 = 0.45
+const FLOOR_FRICTION: f32 = 0.40
+const PAIR_STATIC_GRIP: f32 = 0.77
 const STATIC_SLIP_SPEED: f32 = 260.0
 const AIR_DAMPING: f32 = 0.999
 const SPIN_DAMPING: f32 = 0.887

@@ -68,7 +68,7 @@ export const PHYSICS_PARAMS: PhysicsParamDef[] = [
     min: 0,
     max: 1,
     step: 0.01,
-    defaultValue: 0.37,
+    defaultValue: 0.55,
     digits: 2,
   },
   {
@@ -114,7 +114,7 @@ export const PHYSICS_PARAMS: PhysicsParamDef[] = [
     min: 0,
     max: 2,
     step: 0.01,
-    defaultValue: 1.02,
+    defaultValue: 0.19,
     digits: 2,
   },
   {
@@ -125,7 +125,7 @@ export const PHYSICS_PARAMS: PhysicsParamDef[] = [
     min: 0,
     max: 2,
     step: 0.01,
-    defaultValue: 0.61,
+    defaultValue: 0.45,
     digits: 2,
   },
   {
@@ -136,7 +136,7 @@ export const PHYSICS_PARAMS: PhysicsParamDef[] = [
     min: 0,
     max: 2,
     step: 0.01,
-    defaultValue: 0.3,
+    defaultValue: 0.4,
     digits: 2,
   },
   {
@@ -147,7 +147,7 @@ export const PHYSICS_PARAMS: PhysicsParamDef[] = [
     min: 0,
     max: 1,
     step: 0.01,
-    defaultValue: 0.9,
+    defaultValue: 0.77,
     digits: 2,
     hint: 'Absorbs slow tangential slip between touching fruit.',
   },

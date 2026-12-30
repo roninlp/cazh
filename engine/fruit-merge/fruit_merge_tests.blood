@@ -641,7 +641,9 @@ test "a full field of 96 fruits stays contained and settles" {
     assert can_drop(g) == 0
     assert drop(mut g, 200.0) == 0
     assert count(g) == 96
-    for _ in 0..1500 {
+    // Light pair friction lets the dense block slide for a while before it locks up, so give
+    // it a generous settling window.
+    for _ in 0..6000 {
         step(mut g)
         check_invariants(g)
     }
